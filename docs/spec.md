@@ -45,7 +45,7 @@ through. Packages are defined in §14.
 | F12 | Launch at login | app-shell | none (`SMAppService.mainApp`) | The toggle registers and unregisters the bundled app and reflects the real system status. |
 | F13 | Works standalone with built-in artwork | playback (player), bundle-art (covers) | `BuiltInArtwork`, `PlaybackSource.standalone` | With Spotify closed, the app shows a built-in record, spins, shows a progress bar and accepts the controls. Spotify stays closed. |
 | F15 | Wallpaper by default, Display picker | app-shell | `DisplayMode`, `AppSettings.displayMode` | A new or existing install starts in wallpaper mode (once, §13). The menu's Display submenu picks Wallpaper, Window or Floating. |
-| F16 | Still of the scene on the lock screen | app-shell | `LockScreenCoordinator`, `LockScreenPlan` | With "Show on Lock Screen" on, the desktop picture follows the track and scene (§9.7). Turning it off, or quitting, puts the user's own picture back. |
+| F16 | Live overlay on the lock screen | app-shell | `LockScreenCoordinator`, `LockScreenOverlay`, `LockScreenPolicy` | While the screen is locked, a live card or full screen scene shows above the lock screen and follows the music (§9.7). |
 | F14 | Low Power Mode pauses the two rooms | app-shell, Core rule | `PowerMonitor`, `RenderPolicy`, `AppEnvironment.isRenderingPaused` | In Low Power Mode the rooms stop rendering continuously; the Turntable scene keeps running at 30 fps. |
 
 ## 3. Architecture
@@ -695,31 +695,53 @@ the app shell must check them on screen and fall back if they fail:
   for the wallpaper and the normal level for the pinned transparent window, and say
   so in the final report.
 
-### 9.7 Lock screen still
+### 9.7 Lock screen overlay
 
-macOS shows the desktop picture on the lock screen and allows no live content there,
-so Spin sets a still. Files: `LockScreenLogic`, `LockScreenRenderer`,
-`LockScreenCoordinator` in `Sources/Spin/App/`. Setting `lockScreenEnabled` ("Show on
-Lock Screen") defaults to on.
+macOS draws the lock screen picture once, when the screen locks, so a desktop picture
+goes stale while the user skips songs. Spin instead puts a live window above the lock
+screen, with the private SkyLight API (`SkyLight.swift`, adapted from SkyLightWindow by
+Lakr Aream, MIT License). It may break on a future macOS. If the SkyLight symbols are
+missing, the overlay stays off and nothing else changes. Files in `Sources/Spin/App/`:
+`SkyLight`, `LockScreenOverlay`, `LockScreenCoordinator`, `LockScreenLogic`.
 
-- **Trigger.** After a change of track, scene or framing, once the cover has loaded or
-  failed (`LockScreenPlan.artworkSettled`), debounced by 2 s and never more often than
-  once per 2 s. Standalone mode is allowed.
-- **Render.** On a background queue, a fresh scene of `settings.scene` (not
-  transparent) goes through an offscreen `SCNRenderer` at the main screen's pixel
-  size, because the live view stops rendering while it is occluded. The overlay's
-  title and artist are drawn bottom left in its style. Progress is left out: a still
-  would show a stale bar.
-- **Files.** PNG in `~/Library/Application Support/Spin/LockScreen/`, a new unique
-  name each time (macOS caches by URL), newest 2 kept.
-- **Set.** `NSWorkspace.setDesktopImageURL` for every screen, and again on
-  `activeSpaceDidChangeNotification` so other Spaces get it.
-- **Original.** Before the first set, each screen's current picture and options are
-  saved in `lockScreenOriginalWallpapers`. A file inside our folder is never saved
-  as an original; a newer foreign picture replaces the record. It is restored when
-  the toggle goes off, in `applicationWillTerminate`, and at launch when the toggle is
-  off but a wallpaper of ours is showing (crash recovery). A screen is only restored
-  while it still shows one of our files.
+- **Lock and unlock.** `DistributedNotificationCenter` notifications
+  `com.apple.screenIsLocked` and `com.apple.screenIsUnlocked`. On lock the overlay fades
+  in on the first screen; on unlock it fades out.
+- **Window.** One `LockScreenPanel` (borderless, non-activating `NSPanel`), created once and
+  moved once to a SkyLight space at level 400 (notification centre at screen lock). It is
+  screen sized, at `CGShieldingWindowLevel`, `canJoinAllSpaces`, `canBecomeKey` and
+  `canBecomeMain` false, `ignoresMouseEvents` true. It never takes focus or mouse, so the
+  macOS password field keeps working.
+- **Setting.** `lockScreenMode`: Off, Card only, Auto (default), Full screen always. Menu:
+  Lock Screen submenu, with a "Full screen from" picker (25, 50, 75, 100 %) for Auto.
+  `lockScreenBatteryThreshold` defaults to 50. The old `lockScreenEnabled` toggle maps
+  to Off (when it was off) or Auto.
+- **Auto rule** (`LockScreenPolicy.layout`). Full screen when on AC power AND battery
+  percentage is at least the threshold AND Low Power Mode is off; otherwise Card. A Mac with
+  no internal battery on AC power counts as charged. The layout is chosen at lock time and
+  checked again on every setting or Low Power change, on `IOPSNotificationCreateRunLoopSource`
+  power notifications, and by a 30 s poll, while locked.
+- **Card.** 520 x 300 pt rounded card with a blur material, centred horizontally, its
+  centre 58 % of the screen height down from the top (`LockScreenGeometry.cardFrame`). It
+  holds a live transparent Turntable scene (rig alone, tight framing) with the current
+  cover, spinning while playing, then title, artist and a live progress bar. 30 fps.
+- **Full screen.** The user's scene and framing (`settings.scene`, not transparent), live
+  across the screen, with title, artist and progress bottom left. A layer mask makes a
+  rounded region 360 x 260 pt, centred at the bottom and 40 pt above the edge
+  (`LockScreenGeometry.maskRect`), fully clear with a feathered edge about 40 pt wide, so
+  the macOS user picture and password field stay visible. The top 25 % is darkened with a
+  gradient so the clock stays readable. 60 fps (30 in Low Power Mode, and the two rooms
+  stop animating then, as in §11).
+- **Cost.** The SCNView and scene exist only while locked: on unlock the view is paused
+  (`isPlaying` false, `rendersContinuously` false), the scene is cleared and everything is
+  released. The overlay reads `AppEnvironment.shared.store`. Nothing stops Spotify polling
+  on lock or when a window is occluded; while locked, Spin also holds a
+  `userInitiatedAllowingIdleSystemSleep` activity so App Nap cannot slow the polling.
+- **Old wallpaper still.** Earlier versions set a rendered still as the desktop picture.
+  At launch, if a saved original (`lockScreenOriginalWallpapers`) exists and a screen still
+  shows one of our stills in `~/Library/Application Support/Spin/LockScreen/`, the original
+  is put back. When no screen shows one of our stills any more, the records are cleared and
+  the still files are deleted.
 
 ## 10. Menu bar
 
@@ -737,7 +759,7 @@ Owner: app-shell. A `MenuBarExtra` in menu style with an SF Symbol icon.
    `settings.effectiveScene.supportsFraming` is false.
 6. Size submenu (Small, Medium, Large), enabled only in Floating.
 7. "Pin Floating to Desktop" toggle, enabled only in Floating.
-8. Hide Artwork When Paused toggle, then Show on Lock Screen toggle (§9.7).
+8. Hide Artwork When Paused toggle, then the Lock Screen submenu (§9.7).
 9. Shown only when relevant: "Rendering paused in Low Power Mode" (disabled), and
    "Allow Spotify Access…" when `store.permissionDenied`, which opens
    `x-apple.systempreferences:com.apple.preference.security?Privacy_Automation`.
@@ -832,8 +854,9 @@ at launch. Views bind to it as an environment object.
 | `displaySize` | `DisplaySize` raw value | `medium` | Window size in transparent mode |
 | `pinToDesktop` | Bool | true | Desktop-level borderless window |
 | `wallpaperDefaultMigrated` | Bool | false | One-time move to wallpaper mode has run |
-| `lockScreenEnabled` | Bool | true | Set the scene still as desktop picture (§9.7) |
-| `lockScreenOriginalWallpapers` | written by app-shell | empty | The user's own desktop pictures, per screen |
+| `lockScreenMode` | String | auto | Lock screen overlay: off, card, auto, full (§9.7) |
+| `lockScreenBatteryThreshold` | Int | 50 | Auto shows full screen from this battery percentage on AC power: 25, 50, 75 or 100 |
+| `lockScreenOriginalWallpapers` | written by older versions | empty | The user's own desktop pictures, kept only until they are restored |
 | `hideArtWhenPaused` | Bool | false | Plain sleeve and label while not playing |
 | `recentCoverIDs` | written by playback | empty | Recents stack (§6.3) |
 | `window.*` | written by app-shell | none | Window positions |
@@ -894,9 +917,8 @@ Core (architect only): `Package.swift`, `.gitignore`, `docs/spec.md`,
 - **A 30 ms main-thread poll once per second** is accepted in exchange for using
   `NSAppleScript` only where Apple documents it as safe (§5.2).
 - **One display.** Pinned modes use the main screen.
-- **The lock screen shows a still.** One image, at the main screen's pixel size, goes to
-  every screen (other aspect ratios are cropped). Dynamic or per-Space wallpapers are
-  restored only on the Space where the app can read them (§9.7).
+- **The lock screen overlay uses private API.** SkyLight may change in any macOS release and
+  can break the overlay. It is untested on a real lock screen in this build (§9.7).
 
 ## 16. Manual test plan
 
@@ -926,9 +948,12 @@ Run after all packages are merged, from `build/Spin.app`.
 14. Quit and relaunch Spin. Settings and the recents stack are restored.
 15. First launch with no saved settings opens no normal window: the scene is the wallpaper.
 16. Existing install: launch with settings from the older version. Check that the
-    display mode and the Show on Lock Screen default are migrated as the spec says.
-17. Turn on Show on Lock Screen, lock the screen, and check it shows a still of the scene.
-    Pause and resume, then lock again: the tonearm matches the playback state.
-18. Turn Show on Lock Screen off, and then quit with it on. Your own wallpaper comes back each time.
-19. Crash recovery: with it on, force quit Spin, turn the setting off in defaults, relaunch.
-    Your own wallpaper comes back.
+    display mode and the Lock Screen mode (Auto, or Off if the old toggle was off) are migrated as the spec says.
+17. With Lock Screen on Auto, on AC power above the threshold, lock the screen. The full
+    scene shows live; skip songs from the keyboard and it follows. The password field
+    stays visible and usable, and the clock is readable.
+18. Unplug the Mac, lock again: the card shows. Plug in while locked: it switches to full
+    screen within 30 s. Try Card only, Full screen always and Off.
+19. Unlock: the overlay fades out. Activity Monitor shows Spin's CPU near idle.
+20. Upgrade check: with a still of ours set as the desktop picture and a saved original,
+    launch. Your own wallpaper comes back and the old still files are deleted.

@@ -92,7 +92,10 @@ enum SettingsKey {
     static let hideArtWhenPaused = "hideArtWhenPaused"
     /// Set once the one-time "wallpaper is the default" migration has run.
     static let wallpaperDefaultMigrated = "wallpaperDefaultMigrated"
-    static let lockScreenEnabled = "lockScreenEnabled"
+    /// Old on/off toggle of the wallpaper still. Read once to migrate to `lockScreenMode`.
+    static let legacyLockScreenEnabled = "lockScreenEnabled"
+    static let lockScreenMode = "lockScreenMode"
+    static let lockScreenBatteryThreshold = "lockScreenBatteryThreshold"
     /// Written by the playback package: album keys of the recents stack.
     static let recentCoverIDs = "recentCoverIDs"
 }
@@ -112,8 +115,12 @@ final class AppSettings: ObservableObject {
     @Published var pinToDesktop: Bool { didSet { defaults.set(pinToDesktop, forKey: SettingsKey.pinToDesktop) } }
     @Published var hideArtWhenPaused: Bool { didSet { defaults.set(hideArtWhenPaused, forKey: SettingsKey.hideArtWhenPaused) } }
 
-    /// Show a still of the scene as the desktop picture, so the lock screen has one.
-    @Published var lockScreenEnabled: Bool { didSet { defaults.set(lockScreenEnabled, forKey: SettingsKey.lockScreenEnabled) } }
+    /// Live overlay on the lock screen (spec §9.7).
+    @Published var lockScreenMode: LockScreenMode { didSet { defaults.set(lockScreenMode.rawValue, forKey: SettingsKey.lockScreenMode) } }
+    /// Auto mode shows the full screen layout from this battery percentage upward, on AC power.
+    @Published var lockScreenBatteryThreshold: Int {
+        didSet { defaults.set(lockScreenBatteryThreshold, forKey: SettingsKey.lockScreenBatteryThreshold) }
+    }
 
     /// Wallpaper became the default mode. Runs once for new and existing installs.
     static func migrateToWallpaperDefault(_ defaults: UserDefaults) {
@@ -132,7 +139,12 @@ final class AppSettings: ObservableObject {
         displaySize = defaults.string(forKey: SettingsKey.displaySize).flatMap(DisplaySize.init(rawValue:)) ?? .medium
         pinToDesktop = defaults.bool(forKey: SettingsKey.pinToDesktop)
         hideArtWhenPaused = defaults.bool(forKey: SettingsKey.hideArtWhenPaused)
-        lockScreenEnabled = defaults.object(forKey: SettingsKey.lockScreenEnabled) as? Bool ?? true
+        let legacyOff = (defaults.object(forKey: SettingsKey.legacyLockScreenEnabled) as? Bool) == false
+        lockScreenMode = defaults.string(forKey: SettingsKey.lockScreenMode).flatMap(LockScreenMode.init(rawValue:))
+            ?? (legacyOff ? .off : .auto)
+        let threshold = defaults.object(forKey: SettingsKey.lockScreenBatteryThreshold) as? Int
+        lockScreenBatteryThreshold = threshold.flatMap { LockScreenPolicy.thresholds.contains($0) ? $0 : nil }
+            ?? LockScreenPolicy.defaultThreshold
     }
 
     var displayMode: DisplayMode {

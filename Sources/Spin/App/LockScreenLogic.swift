@@ -1,6 +1,9 @@
-// PACKAGE: app-shell. Pure rules for the lock screen still (spec §9.7): what
-// triggers a new picture, the files it is written to, and the bookkeeping that
-// lets us put the user's own wallpaper back. No AppKit side effects, so tests reach it.
+// PACKAGE: app-shell. Pure rules for the live lock screen overlay (spec §9.7):
+// the mode setting, which layout to show, the frame geometry, and the leftover
+// bookkeeping that lets us put the user's own wallpaper back after an older
+// version that set a still. No AppKit side effects, so tests reach it.
+import CoreGraphics
+import CoreImage
 import Foundation
 
 /// A desktop picture setting, stored so it can be put back.
@@ -57,6 +60,8 @@ struct OriginalWallpaperStore {
 
     var screenKeys: [String] { Array(all.keys) }
 
+    func removeAll() { defaults.removeObject(forKey: Self.key) }
+
     func original(for screen: String) -> WallpaperRecord? { all[screen] }
 
     /// Saves `current` as the original of `screen` unless it is one of our files.
@@ -87,9 +92,8 @@ struct OriginalWallpaperStore {
     }
 }
 
-/// Where the stills go and how many are kept.
+/// Where the old wallpaper stills were written. Only used to clean them up.
 enum LockScreenFiles {
-    static let keep = 2
     static let prefix = "spin-"
 
     static var defaultDirectory: URL {
@@ -97,57 +101,123 @@ enum LockScreenFiles {
             .appendingPathComponent("Spin/LockScreen", isDirectory: true)
     }
 
-    /// A name that has never been used: macOS caches desktop pictures by URL.
-    /// The zero padded milliseconds sort in time order.
-    static func newFileURL(in directory: URL, now: Date = Date()) -> URL {
-        let millis = String(format: "%015ld", Int(now.timeIntervalSince1970 * 1000))
-        let unique = UUID().uuidString.prefix(8).lowercased()
-        return directory.appendingPathComponent("\(prefix)\(millis)-\(unique).png")
-    }
-
-    /// Deletes all but the newest `keep` stills. Returns the deleted files.
+    /// Deletes every still (`spin-*.png`) in `directory`. Other files stay. Returns the deleted files.
     @discardableResult
-    static func rotate(in directory: URL, keep: Int = LockScreenFiles.keep) -> [URL] {
+    static func removeStills(in directory: URL) -> [URL] {
         let manager = FileManager.default
         let files = (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        let stills = files
+        return files
             .filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "png" }
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }
-        var removed: [URL] = []
-        for file in stills.dropFirst(keep) where (try? manager.removeItem(at: file)) != nil {
-            removed.append(file)
-        }
-        return removed
+            .filter { (try? manager.removeItem(at: $0)) != nil }
     }
 }
 
-/// When to render a new still.
-enum LockScreenPlan {
-    static let debounce: TimeInterval = 2
-    static let minimumInterval: TimeInterval = 2
+/// The lock screen setting (spec §9.7).
+enum LockScreenMode: String, CaseIterable, Identifiable {
+    case off, card, auto, full
 
-    /// What makes one still differ from the next.
-    struct Key: Equatable {
-        var scene: SceneKind
-        var framing: Framing
-        var trackID: String?
-        var artworkID: String?
-        /// The tonearm sits on the record or off it.
-        var isSpinning: Bool
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .off: return "Off"
+        case .card: return "Card only"
+        case .auto: return "Auto (Full screen when charging)"
+        case .full: return "Full screen always"
+        }
+    }
+}
+
+enum LockScreenLayout: Equatable { case card, full }
+
+/// What the layout rule needs to know about power.
+struct LockScreenPower: Equatable {
+    var onACPower: Bool
+    /// 0...100, or nil on a Mac without an internal battery.
+    var batteryPercent: Int?
+    var lowPowerMode: Bool
+}
+
+enum LockScreenPolicy {
+    static let thresholds = [25, 50, 75, 100]
+    static let defaultThreshold = 50
+
+    /// The layout to show, or nil when the overlay is off. Auto gives the full
+    /// screen layout on AC power with enough charge and Low Power Mode off.
+    /// A Mac with no battery on AC power counts as charged.
+    static func layout(mode: LockScreenMode, power: LockScreenPower, threshold: Int) -> LockScreenLayout? {
+        switch mode {
+        case .off: return nil
+        case .card: return .card
+        case .full: return .full
+        case .auto:
+            let charged = power.batteryPercent.map { $0 >= threshold } ?? true
+            return power.onACPower && charged && !power.lowPowerMode ? .full : .card
+        }
+    }
+}
+
+/// Frames in the overlay window's own coordinates (origin bottom left, points).
+enum LockScreenGeometry {
+    static let cardSize = CGSize(width: 520, height: 300)
+    /// Distance of the card centre from the top edge, as a fraction of the screen height.
+    static let cardCentreFromTop: CGFloat = 0.58
+    static let maskSize = CGSize(width: 360, height: 260)
+    static let maskBottomInset: CGFloat = 40
+    static let maskFeather: CGFloat = 40
+    static let maskCornerRadius: CGFloat = 44
+    /// The top part of the full screen layout that is darkened for the clock.
+    static let topShadeFraction: CGFloat = 0.25
+
+    /// The card, centred horizontally, in `bounds`.
+    static func cardFrame(in bounds: CGRect) -> CGRect {
+        let centreY = bounds.maxY - bounds.height * cardCentreFromTop
+        return CGRect(
+            x: bounds.midX - cardSize.width / 2, y: centreY - cardSize.height / 2,
+            width: cardSize.width, height: cardSize.height)
     }
 
-    /// The cover is final: it is the real one, its stand-in after a failed load,
-    /// or the built-in cover of a standalone record.
-    static func artworkSettled(snapshot: PlaybackSnapshot, artwork: Cover?) -> Bool {
-        guard let artwork else { return false }
-        guard snapshot.source == .spotify, let track = snapshot.track else { return true }
-        return artwork.id == track.albumKey || artwork.id == ArtworkController.fallbackID(for: track.albumKey)
+    /// The clear region at the bottom centre, where macOS draws the user picture and
+    /// the password field. The mask edge is feathered about `maskFeather / 2` points
+    /// to each side of this rectangle, so it is fully clear a little inside it.
+    static func maskRect(in bounds: CGRect) -> CGRect {
+        CGRect(
+            x: bounds.midX - maskSize.width / 2, y: bounds.minY + maskBottomInset,
+            width: maskSize.width, height: maskSize.height)
     }
 
-    /// Seconds to wait before rendering: the debounce, and never less than
-    /// `minimumInterval` after the previous render started.
-    static func delay(now: Date, lastRender: Date?) -> TimeInterval {
-        guard let lastRender else { return debounce }
-        return max(debounce, lastRender.addingTimeInterval(minimumInterval).timeIntervalSince(now))
+    /// Alpha mask for the full screen layout: opaque everywhere, clear inside
+    /// `maskRect`, with a soft edge `maskFeather` points wide around it. Nil on failure.
+    static func maskImage(size: CGSize, scale: CGFloat = 0.25) -> CGImage? {
+        let width = max(1, Int((size.width * scale).rounded())), height = max(1, Int((size.height * scale).rounded()))
+        let space = CGColorSpaceCreateDeviceGray()
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: space, bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        else { return nil }
+        // White = keep, black = clear. The gray image is turned into alpha below.
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let hole = maskRect(in: CGRect(origin: .zero, size: size))
+        let scaled = CGRect(x: hole.minX * scale, y: hole.minY * scale, width: hole.width * scale, height: hole.height * scale)
+        context.setFillColor(gray: 0, alpha: 1)
+        context.addPath(CGPath(
+            roundedRect: scaled, cornerWidth: maskCornerRadius * scale, cornerHeight: maskCornerRadius * scale, transform: nil))
+        context.fillPath()
+        guard let hard = context.makeImage() else { return nil }
+
+        let extent = CGRect(x: 0, y: 0, width: width, height: height)
+        let blurred = CIImage(cgImage: hard).clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: maskFeather * scale / 4])
+            .cropped(to: extent)
+        // Luminance to alpha: alpha = gray, colour white.
+        let toAlpha = blurred.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputAVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+            "inputBiasVector": CIVector(x: 1, y: 1, z: 1, w: 0),
+        ])
+        return CIContext().createCGImage(toAlpha, from: extent, format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
     }
 }

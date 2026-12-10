@@ -45,7 +45,7 @@ Spin lives in the menu bar and has no Dock icon. In Window mode, closing the win
 - Framing: Wide, Mid or Close for the two rooms.
 - Floating mode puts the turntable over your wallpaper with no backdrop, with a size choice (Small, Medium, Large) and "Pin Floating to Desktop".
 - Hide Artwork When Paused.
-- Show on Lock Screen (on by default).
+- Lock Screen: Off, Card only, Auto (the default) or Full screen always.
 - Launch at Login.
 - Show Window and Quit Spin.
 
@@ -55,7 +55,16 @@ Hovering over the window shows play, pause, next and previous controls and a pro
 
 ### Lock screen
 
-The lock screen shows a still, not live content: macOS does not allow live content there. With "Show on Lock Screen" on, Spin renders the current scene with the track and artist on top about two seconds after the track or scene changes. It saves the image under `~/Library/Application Support/Spin/LockScreen/` (the newest two files) and sets it as the desktop picture on every screen. Your own wallpaper is saved first and comes back when you turn the setting off or quit Spin. If Spin crashes, it puts your wallpaper back at the next launch when the setting is off.
+Spin shows a live overlay above the lock screen, so it follows the music while you skip songs. It uses the private SkyLight API, so a future macOS update may break it. The overlay never takes keyboard focus or mouse, so the password field works as usual, and it exists only while the screen is locked.
+
+There are two layouts:
+
+- Card: a 520 x 300 point card with a blur background, below the clock. It shows a live turntable with the current cover, the title, the artist and a progress bar.
+- Full screen: your selected scene and framing across the whole screen, with the title, artist and progress at the lower left. The area around the user picture and password field is faded clear, and the top is darkened so the clock stays readable.
+
+In Auto mode (the default) Spin shows Full screen when the Mac is on AC power, the battery is at or above the threshold (25, 50, 75 or 100 percent, default 50) and Low Power Mode is off. Otherwise it shows the card. A desktop Mac with no battery counts as charged. Spin checks again when the power state changes while the screen is locked.
+
+Older versions set a still as the desktop picture. On the first launch, Spin puts your own wallpaper back if that still is in use and deletes the old files under `~/Library/Application Support/Spin/LockScreen/`.
 
 With Spotify closed, Spin cycles through six built-in records with their own covers and plays them in order, so you can try every control without any music.
 

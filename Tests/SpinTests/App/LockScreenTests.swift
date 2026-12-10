@@ -25,7 +25,8 @@ final class LockScreenTests: XCTestCase {
         XCTAssertEqual(settings.displayMode, .wallpaper)
         XCTAssertTrue(settings.pinToDesktop)
         XCTAssertFalse(settings.transparent)
-        XCTAssertTrue(settings.lockScreenEnabled)
+        XCTAssertEqual(settings.lockScreenMode, .auto)
+        XCTAssertEqual(settings.lockScreenBatteryThreshold, 50)
     }
 
     func testMigrationMovesExistingInstallOnceOnly() {
@@ -41,11 +42,29 @@ final class LockScreenTests: XCTestCase {
         XCTAssertTrue(d.bool(forKey: SettingsKey.wallpaperDefaultMigrated))
     }
 
-    func testLockScreenSettingPersists() {
+    func testLockScreenSettingsPersist() {
         let d = defaults()
         let settings = AppSettings(defaults: d)
-        settings.lockScreenEnabled = false
-        XCTAssertFalse(AppSettings(defaults: d).lockScreenEnabled)
+        settings.lockScreenMode = .full
+        settings.lockScreenBatteryThreshold = 75
+        let again = AppSettings(defaults: d)
+        XCTAssertEqual(again.lockScreenMode, .full)
+        XCTAssertEqual(again.lockScreenBatteryThreshold, 75)
+    }
+
+    func testOldToggleMigratesToMode() {
+        let off = defaults()
+        off.set(false, forKey: SettingsKey.legacyLockScreenEnabled)
+        XCTAssertEqual(AppSettings(defaults: off).lockScreenMode, .off)
+        let on = defaults()
+        on.set(true, forKey: SettingsKey.legacyLockScreenEnabled)
+        XCTAssertEqual(AppSettings(defaults: on).lockScreenMode, .auto)
+        // A stored mode wins over the old toggle; a bad threshold falls back.
+        off.set("card", forKey: SettingsKey.lockScreenMode)
+        off.set(33, forKey: SettingsKey.lockScreenBatteryThreshold)
+        let settings = AppSettings(defaults: off)
+        XCTAssertEqual(settings.lockScreenMode, .card)
+        XCTAssertEqual(settings.lockScreenBatteryThreshold, 50)
     }
 
     func testDisplayModeMapsOntoExistingSettings() {
@@ -105,94 +124,99 @@ final class LockScreenTests: XCTestCase {
         XCTAssertFalse(store.isOurs(URL(fileURLWithPath: folder.path + "-other/spin-1.png")))
     }
 
-    // MARK: Files
-
-    func testFileNamesAreUniqueAndSortInTimeOrder() throws {
+    func testRemoveStillsDeletesOnlyOurPNGs() throws {
         let dir = try tempDirectory()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let first = LockScreenFiles.newFileURL(in: dir, now: now)
-        let same = LockScreenFiles.newFileURL(in: dir, now: now)
-        let later = LockScreenFiles.newFileURL(in: dir, now: now.addingTimeInterval(5))
-        XCTAssertNotEqual(first, same)
-        XCTAssertLessThan(first.lastPathComponent, later.lastPathComponent)
-        XCTAssertLessThan(same.lastPathComponent, later.lastPathComponent)
-    }
-
-    func testRotationKeepsNewestTwoAndLeavesOtherFiles() throws {
-        let dir = try tempDirectory()
-        let base = Date(timeIntervalSince1970: 1_700_000_000)
-        let files = (0..<5).map { LockScreenFiles.newFileURL(in: dir, now: base.addingTimeInterval(Double($0))) }
-        for file in files { try Data([1]).write(to: file) }
+        let still = dir.appendingPathComponent("spin-000-abc.png")
         let other = dir.appendingPathComponent("notes.txt")
+        try Data([1]).write(to: still)
         try Data([1]).write(to: other)
-
-        let removed = LockScreenFiles.rotate(in: dir)
-        XCTAssertEqual(Set(removed.map(\.lastPathComponent)), Set(files.prefix(3).map(\.lastPathComponent)))
-        let left = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
-        XCTAssertEqual(left, (files.suffix(2).map(\.lastPathComponent) + ["notes.txt"]).sorted())
-        XCTAssertTrue(LockScreenFiles.rotate(in: dir).isEmpty)
+        XCTAssertEqual(LockScreenFiles.removeStills(in: dir).map(\.lastPathComponent), [still.lastPathComponent])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["notes.txt"])
     }
 
-    func testWriteProducesPNGAndRotates() throws {
-        let dir = try tempDirectory()
-        let image = TextureKit.draw(width: 8, height: 8) { _ in }
-        var urls: [URL] = []
-        for _ in 0..<4 { urls.append(try XCTUnwrap(LockScreenRenderer.write(image, to: dir))) }
-        XCTAssertEqual(Set(urls).count, 4)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).count, 2)
+    func testRemoveAllClearsRecords() throws {
+        let store = OriginalWallpaperStore(defaults: defaults(), folder: try tempDirectory())
+        store.recordIfForeign(WallpaperRecord(url: URL(fileURLWithPath: "/a.png"), scaling: 0, allowClipping: true, fill: nil), screen: "A")
+        store.removeAll()
+        XCTAssertTrue(store.screenKeys.isEmpty)
     }
 
-    // MARK: Plan
+    // MARK: Layout decision
 
-    func testDelayDebouncesAndRespectsMinimumInterval() {
-        let now = Date(timeIntervalSince1970: 1_000)
-        XCTAssertEqual(LockScreenPlan.delay(now: now, lastRender: nil), 2)
-        XCTAssertEqual(LockScreenPlan.delay(now: now, lastRender: now.addingTimeInterval(-10)), 2)
-        XCTAssertEqual(LockScreenPlan.delay(now: now, lastRender: now.addingTimeInterval(-0.5)), 2)
-        XCTAssertEqual(LockScreenPlan.delay(now: now, lastRender: now.addingTimeInterval(1)), 3)
+    private func power(ac: Bool, battery: Int?, low: Bool = false) -> LockScreenPower {
+        LockScreenPower(onACPower: ac, batteryPercent: battery, lowPowerMode: low)
     }
 
-    func testArtworkSettledRules() {
-        let image = TextureKit.draw(width: 2, height: 2) { _ in }
-        let url = URL(string: "https://example.com/a.jpg")!
-        let track = Track(id: "t", title: "T", artist: "A", album: "B", duration: 100, artworkURL: url)
-        func snap(_ source: PlaybackSource) -> PlaybackSnapshot {
-            PlaybackSnapshot(source: source, status: .playing, track: track, position: 0, sampledAt: Date())
+    func testOffAndFixedModes() {
+        let p = power(ac: true, battery: 100)
+        XCTAssertNil(LockScreenPolicy.layout(mode: .off, power: p, threshold: 50))
+        XCTAssertEqual(LockScreenPolicy.layout(mode: .card, power: p, threshold: 50), .card)
+        XCTAssertEqual(LockScreenPolicy.layout(mode: .full, power: power(ac: false, battery: 5, low: true), threshold: 50), .full)
+    }
+
+    func testAutoUsesFullOnlyOnACWithEnoughChargeAndNoLowPower() {
+        func layout(_ p: LockScreenPower, _ threshold: Int = 50) -> LockScreenLayout? {
+            LockScreenPolicy.layout(mode: .auto, power: p, threshold: threshold)
         }
-        let key = track.albumKey
-        XCTAssertFalse(LockScreenPlan.artworkSettled(snapshot: snap(.spotify), artwork: nil))
-        // Still showing the previous album's cover.
-        XCTAssertFalse(LockScreenPlan.artworkSettled(snapshot: snap(.spotify), artwork: Cover(id: "old", image: image)))
-        XCTAssertTrue(LockScreenPlan.artworkSettled(snapshot: snap(.spotify), artwork: Cover(id: key, image: image)))
-        XCTAssertTrue(LockScreenPlan.artworkSettled(
-            snapshot: snap(.spotify), artwork: Cover(id: ArtworkController.fallbackID(for: key), image: image)))
-        XCTAssertTrue(LockScreenPlan.artworkSettled(snapshot: snap(.standalone), artwork: Cover(id: "builtin:2", image: image)))
-        XCTAssertTrue(LockScreenPlan.artworkSettled(snapshot: .idle, artwork: Cover(id: "builtin:0", image: image)))
+        XCTAssertEqual(layout(power(ac: true, battery: 80)), .full)
+        XCTAssertEqual(layout(power(ac: true, battery: 50)), .full)  // threshold counts
+        XCTAssertEqual(layout(power(ac: true, battery: 49)), .card)
+        XCTAssertEqual(layout(power(ac: false, battery: 90)), .card)
+        XCTAssertEqual(layout(power(ac: true, battery: 90, low: true)), .card)
+        XCTAssertEqual(layout(power(ac: true, battery: 60), 75), .card)
+        XCTAssertEqual(layout(power(ac: true, battery: 100), 100), .full)
+        // A desktop without a battery counts as charged, but only on AC power.
+        XCTAssertEqual(layout(power(ac: true, battery: nil)), .full)
+        XCTAssertEqual(layout(power(ac: true, battery: nil, low: true)), .card)
+        XCTAssertEqual(layout(power(ac: false, battery: nil)), .card)
     }
 
-    // MARK: Rendering
+    func testThresholdChoices() {
+        XCTAssertEqual(LockScreenPolicy.thresholds, [25, 50, 75, 100])
+        XCTAssertTrue(LockScreenPolicy.thresholds.contains(LockScreenPolicy.defaultThreshold))
+    }
 
-    func testStillRendersOffMainThread() throws {
-        let done = expectation(description: "rendered")
-        let dir = try tempDirectory()
-        let cover = Cover(id: "builtin:0", image: BuiltInArtwork.cover(0))
-        let input = SceneInput(isSpinning: true, artwork: cover, recents: [], framing: .mid, transparent: false, progress: 0.3)
-        let track = Track(id: "t", title: "A long title", artist: "Someone", album: "B", duration: 100, artworkURL: nil)
-        LockScreenRenderer.renderStill(
-            kind: .turntable, input: input, card: .init(track: track), pixelSize: CGSize(width: 480, height: 300),
-            scale: 1, directory: dir
-        ) { url in
-            XCTAssertTrue(Thread.isMainThread)
-            let url = try? XCTUnwrap(url)
-            if let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
-                XCTAssertEqual(image.width, 480)
-                XCTAssertEqual(image.height, 300)
-            } else {
-                XCTFail("no image written")
-            }
-            done.fulfill()
+    // MARK: Geometry
+
+    func testCardFrameIsCentredAndSitsAt58Percent() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let card = LockScreenGeometry.cardFrame(in: screen)
+        XCTAssertEqual(card.size, CGSize(width: 520, height: 300))
+        XCTAssertEqual(card.midX, 720, accuracy: 0.001)
+        // Centre is 58% down from the top: 900 - 522 = 378 from the bottom.
+        XCTAssertEqual(card.midY, 378, accuracy: 0.001)
+        XCTAssertTrue(screen.contains(card))
+        // The same on a screen that does not start at the origin.
+        let shifted = LockScreenGeometry.cardFrame(in: screen.offsetBy(dx: 100, dy: -200))
+        XCTAssertEqual(shifted.origin.x, card.origin.x + 100, accuracy: 0.001)
+        XCTAssertEqual(shifted.origin.y, card.origin.y - 200, accuracy: 0.001)
+    }
+
+    func testMaskRectIsBottomCentre() {
+        let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let rect = LockScreenGeometry.maskRect(in: screen)
+        XCTAssertEqual(rect.size, CGSize(width: 360, height: 260))
+        XCTAssertEqual(rect.midX, 960, accuracy: 0.001)
+        XCTAssertEqual(rect.minY, 40, accuracy: 0.001)
+        XCTAssertTrue(screen.contains(rect))
+    }
+
+    func testMaskImageIsOpaqueAwayFromTheHoleAndClearInsideIt() throws {
+        let size = CGSize(width: 1000, height: 600)
+        let image = try XCTUnwrap(LockScreenGeometry.maskImage(size: size, scale: 0.25))
+        XCTAssertEqual(image.width, 250)
+        XCTAssertEqual(image.height, 150)
+        func alpha(x: Int, yFromBottom: Int) -> UInt8 {
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let context = CGContext(
+                data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.draw(image, in: CGRect(x: -x, y: -yFromBottom, width: image.width, height: image.height))
+            return pixel[3]
         }
-        wait(for: [done], timeout: 30)
+        let hole = LockScreenGeometry.maskRect(in: CGRect(origin: .zero, size: size))
+        XCTAssertLessThan(alpha(x: Int(hole.midX / 4), yFromBottom: Int(hole.midY / 4)), 8)
+        XCTAssertGreaterThan(alpha(x: 5, yFromBottom: 140), 247)
+        XCTAssertGreaterThan(alpha(x: Int(hole.midX / 4), yFromBottom: 140), 247)
     }
 }
