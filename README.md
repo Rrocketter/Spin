@@ -40,15 +40,22 @@ Run the tests with `swift test`.
 Spin lives in the menu bar and has no Dock icon. Closing its window keeps it running, and "Show Window" brings the window back. The menu has these items:
 
 - The current track, then Play/Pause, Next and Previous.
+- Display: Wallpaper (the default), Window or Floating.
 - Scene: Listening Room, After Hours or Turntable.
 - Framing: Wide, Mid or Close for the two rooms.
-- Transparent Mode, which floats the turntable over your wallpaper with no backdrop, and a size choice (Small, Medium, Large).
-- Pin to Desktop, which turns the scene into a live wallpaper, or pins the transparent turntable to the desktop.
+- Floating mode puts the turntable over your wallpaper with no backdrop, with a size choice (Small, Medium, Large) and "Pin Floating to Desktop".
 - Hide Artwork When Paused.
+- Show on Lock Screen (on by default).
 - Launch at Login.
 - Show Window and Quit Spin.
 
+Spin starts as a live wallpaper, so no window opens at launch. The mouse cannot reach a wallpaper, so use Play/Pause, Next and Previous in the menu.
+
 Hovering over the window shows play, pause, next and previous controls and a progress bar with the track and artist. When Low Power Mode is on, the two rooms stop animating and only follow track changes.
+
+### Lock screen
+
+The lock screen shows a still, not live content: macOS does not allow live content there. With "Show on Lock Screen" on, Spin renders the current scene with the track and artist on top about two seconds after the track or scene changes. It saves the image under `~/Library/Application Support/Spin/LockScreen/` (the newest two files) and sets it as the desktop picture on every screen. Your own wallpaper is saved first and comes back when you turn the setting off or quit Spin. If Spin crashes, it puts your wallpaper back at the next launch when the setting is off.
 
 With Spotify closed, Spin cycles through six built-in records with their own covers and plays them in order, so you can try every control without any music.
 

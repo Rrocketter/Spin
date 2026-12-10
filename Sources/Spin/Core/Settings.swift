@@ -60,6 +60,28 @@ enum DisplaySize: String, CaseIterable, Identifiable {
     }
 }
 
+/// The three ways Spin appears, mapped onto `transparent` and `pinToDesktop`
+/// (spec §9.1). The pinned transparent window counts as `.floating`.
+enum DisplayMode: String, CaseIterable, Identifiable {
+    case wallpaper, window, floating
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .wallpaper: return "Wallpaper"
+        case .window: return "Window"
+        case .floating: return "Floating"
+        }
+    }
+
+    init(transparent: Bool, pinToDesktop: Bool) {
+        self = transparent ? .floating : (pinToDesktop ? .wallpaper : .window)
+    }
+
+    var transparent: Bool { self == .floating }
+}
+
 /// UserDefaults keys. `AppSettings` is the only writer.
 enum SettingsKey {
     static let scene = "scene"
@@ -68,6 +90,9 @@ enum SettingsKey {
     static let displaySize = "displaySize"
     static let pinToDesktop = "pinToDesktop"
     static let hideArtWhenPaused = "hideArtWhenPaused"
+    /// Set once the one-time "wallpaper is the default" migration has run.
+    static let wallpaperDefaultMigrated = "wallpaperDefaultMigrated"
+    static let lockScreenEnabled = "lockScreenEnabled"
     /// Written by the playback package: album keys of the recents stack.
     static let recentCoverIDs = "recentCoverIDs"
 }
@@ -87,14 +112,38 @@ final class AppSettings: ObservableObject {
     @Published var pinToDesktop: Bool { didSet { defaults.set(pinToDesktop, forKey: SettingsKey.pinToDesktop) } }
     @Published var hideArtWhenPaused: Bool { didSet { defaults.set(hideArtWhenPaused, forKey: SettingsKey.hideArtWhenPaused) } }
 
+    /// Show a still of the scene as the desktop picture, so the lock screen has one.
+    @Published var lockScreenEnabled: Bool { didSet { defaults.set(lockScreenEnabled, forKey: SettingsKey.lockScreenEnabled) } }
+
+    /// Wallpaper became the default mode. Runs once for new and existing installs.
+    static func migrateToWallpaperDefault(_ defaults: UserDefaults) {
+        guard !defaults.bool(forKey: SettingsKey.wallpaperDefaultMigrated) else { return }
+        defaults.set(true, forKey: SettingsKey.pinToDesktop)
+        defaults.set(false, forKey: SettingsKey.transparent)
+        defaults.set(true, forKey: SettingsKey.wallpaperDefaultMigrated)
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        Self.migrateToWallpaperDefault(defaults)
         scene = defaults.string(forKey: SettingsKey.scene).flatMap(SceneKind.init(rawValue:)) ?? .listeningRoom
         framing = defaults.string(forKey: SettingsKey.framing).flatMap(Framing.init(rawValue:)) ?? .mid
         transparent = defaults.bool(forKey: SettingsKey.transparent)
         displaySize = defaults.string(forKey: SettingsKey.displaySize).flatMap(DisplaySize.init(rawValue:)) ?? .medium
         pinToDesktop = defaults.bool(forKey: SettingsKey.pinToDesktop)
         hideArtWhenPaused = defaults.bool(forKey: SettingsKey.hideArtWhenPaused)
+        lockScreenEnabled = defaults.object(forKey: SettingsKey.lockScreenEnabled) as? Bool ?? true
+    }
+
+    var displayMode: DisplayMode {
+        get { DisplayMode(transparent: transparent, pinToDesktop: pinToDesktop) }
+        set {
+            guard newValue != displayMode else { return }
+            // Floating starts unpinned; the pin toggle then applies to it alone.
+            let pin = newValue == .wallpaper
+            if transparent != newValue.transparent { transparent = newValue.transparent }
+            if pinToDesktop != pin { pinToDesktop = pin }
+        }
     }
 
     /// The scene actually shown. Transparent mode always shows the turntable.

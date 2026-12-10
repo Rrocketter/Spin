@@ -38,7 +38,13 @@ struct SpinMenuContent: View {
 
         Divider()
 
-        Toggle("Transparent Mode", isOn: $settings.transparent)
+        Menu("Display") {
+            ForEach(DisplayMode.allCases) { mode in
+                Toggle(mode.displayName, isOn: Binding(
+                    get: { settings.displayMode == mode },
+                    set: { _ in settings.displayMode = mode }))
+            }
+        }
         Menu("Size") {
             ForEach(DisplaySize.allCases) { size in
                 Toggle(size.displayName, isOn: Binding(
@@ -48,8 +54,10 @@ struct SpinMenuContent: View {
         }
         .disabled(!settings.transparent)
 
-        Toggle("Pin to Desktop", isOn: $settings.pinToDesktop)
+        Toggle("Pin Floating to Desktop", isOn: $settings.pinToDesktop)
+            .disabled(settings.displayMode != .floating)
         Toggle("Hide Artwork When Paused", isOn: $settings.hideArtWhenPaused)
+        Toggle("Show on Lock Screen", isOn: $settings.lockScreenEnabled)
 
         if power.isLowPower && settings.effectiveScene.pausesInLowPowerMode {
             Divider()

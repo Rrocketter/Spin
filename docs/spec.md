@@ -44,6 +44,8 @@ through. Packages are defined in §14.
 | F11 | Menu bar app; closing the window keeps it running | app-shell | `AppSettings`, `AppEnvironment` | No Dock icon. Every setting is reachable from the menu bar icon. Closing the window does not quit. |
 | F12 | Launch at login | app-shell | none (`SMAppService.mainApp`) | The toggle registers and unregisters the bundled app and reflects the real system status. |
 | F13 | Works standalone with built-in artwork | playback (player), bundle-art (covers) | `BuiltInArtwork`, `PlaybackSource.standalone` | With Spotify closed, the app shows a built-in record, spins, shows a progress bar and accepts the controls. Spotify stays closed. |
+| F15 | Wallpaper by default, Display picker | app-shell | `DisplayMode`, `AppSettings.displayMode` | A new or existing install starts in wallpaper mode (once, §13). The menu's Display submenu picks Wallpaper, Window or Floating. |
+| F16 | Still of the scene on the lock screen | app-shell | `LockScreenCoordinator`, `LockScreenPlan` | With "Show on Lock Screen" on, the desktop picture follows the track and scene (§9.7). Turning it off, or quitting, puts the user's own picture back. |
 | F14 | Low Power Mode pauses the two rooms | app-shell, Core rule | `PowerMonitor`, `RenderPolicy`, `AppEnvironment.isRenderingPaused` | In Low Power Mode the rooms stop rendering continuously; the Turntable scene keeps running at 30 fps. |
 
 ## 3. Architecture
@@ -604,7 +606,11 @@ reused.
 | on | off | Borderless, clear, no shadow, sized by `DisplaySize.windowSize`, draggable by its background. Position remembered. | normal | yes |
 | on | on | Same as the row above, but joins all Spaces and stays put. | just above the desktop icons (`desktopIconWindow + 1`), so it sits on the wallpaper under every app window | yes, whenever the desktop is exposed |
 
-Defaults are off and off, so the first launch shows an ordinary window.
+The default is off and on: wallpaper mode, with no normal window at launch. A
+one-time migration (`wallpaperDefaultMigrated`) moves existing installs there too. The
+menu shows the modes as a Display submenu: Wallpaper is (off, on), Window is
+(off, off) and Floating is (on, off). The pinned transparent window (on, on) is shown
+as Floating, and "Pin Floating to Desktop" toggles it.
 
 ### 9.2 Wallpaper mode has no mouse
 
@@ -689,6 +695,32 @@ the app shell must check them on screen and fall back if they fail:
   for the wallpaper and the normal level for the pinned transparent window, and say
   so in the final report.
 
+### 9.7 Lock screen still
+
+macOS shows the desktop picture on the lock screen and allows no live content there,
+so Spin sets a still. Files: `LockScreenLogic`, `LockScreenRenderer`,
+`LockScreenCoordinator` in `Sources/Spin/App/`. Setting `lockScreenEnabled` ("Show on
+Lock Screen") defaults to on.
+
+- **Trigger.** After a change of track, scene or framing, once the cover has loaded or
+  failed (`LockScreenPlan.artworkSettled`), debounced by 2 s and never more often than
+  once per 2 s. Standalone mode is allowed.
+- **Render.** On a background queue, a fresh scene of `settings.scene` (not
+  transparent) goes through an offscreen `SCNRenderer` at the main screen's pixel
+  size, because the live view stops rendering while it is occluded. The overlay's
+  title and artist are drawn bottom left in its style. Progress is left out: a still
+  would show a stale bar.
+- **Files.** PNG in `~/Library/Application Support/Spin/LockScreen/`, a new unique
+  name each time (macOS caches by URL), newest 2 kept.
+- **Set.** `NSWorkspace.setDesktopImageURL` for every screen, and again on
+  `activeSpaceDidChangeNotification` so other Spaces get it.
+- **Original.** Before the first set, each screen's current picture and options are
+  saved in `lockScreenOriginalWallpapers`. A file inside our folder is never saved
+  as an original; a newer foreign picture replaces the record. It is restored when
+  the toggle goes off, in `applicationWillTerminate`, and at launch when the toggle is
+  off but a wallpaper of ours is showing (crash recovery). A screen is only restored
+  while it still shows one of our files.
+
 ## 10. Menu bar
 
 Owner: app-shell. A `MenuBarExtra` in menu style with an SF Symbol icon.
@@ -697,21 +729,21 @@ Owner: app-shell. A `MenuBarExtra` in menu style with an SF Symbol icon.
 
 1. Now playing line, disabled: "Title · Artist", or "Nothing playing".
 2. Play/Pause, Next, Previous. They call `store.perform`.
-3. Scene: Listening Room, After Hours, Turntable, with a check mark on
+3. Display: Wallpaper, Window, Floating, with a check mark on `settings.displayMode`.
+4. Scene: Listening Room, After Hours, Turntable, with a check mark on
    `settings.scene` when transparent mode is off. Choosing one calls
    `settings.select(scene:)`, which also leaves transparent mode.
-4. Framing: Wide, Mid, Close. Disabled when
+5. Framing: Wide, Mid, Close. Disabled when
    `settings.effectiveScene.supportsFraming` is false.
-5. Transparent Mode toggle. Size submenu (Small, Medium, Large), enabled only in
-   transparent mode.
-6. Pin to Desktop toggle.
-7. Hide Artwork When Paused toggle.
-8. Shown only when relevant: "Rendering paused in Low Power Mode" (disabled), and
+6. Size submenu (Small, Medium, Large), enabled only in Floating.
+7. "Pin Floating to Desktop" toggle, enabled only in Floating.
+8. Hide Artwork When Paused toggle, then Show on Lock Screen toggle (§9.7).
+9. Shown only when relevant: "Rendering paused in Low Power Mode" (disabled), and
    "Allow Spotify Access…" when `store.permissionDenied`, which opens
    `x-apple.systempreferences:com.apple.preference.security?Privacy_Automation`.
-9. Launch at Login toggle (§10.3).
-10. Show Window.
-11. Quit Spin, with Command-Q.
+10. Launch at Login toggle (§10.3).
+11. Show Window.
+12. Quit Spin, with Command-Q.
 
 ### 10.2 Transparent mode and scenes
 
@@ -798,7 +830,10 @@ at launch. Views bind to it as an environment object.
 | `framing` | `Framing` raw value | `mid` | Framing for the rooms |
 | `transparent` | Bool | false | Transparent mode |
 | `displaySize` | `DisplaySize` raw value | `medium` | Window size in transparent mode |
-| `pinToDesktop` | Bool | false | Desktop-level borderless window |
+| `pinToDesktop` | Bool | true | Desktop-level borderless window |
+| `wallpaperDefaultMigrated` | Bool | false | One-time move to wallpaper mode has run |
+| `lockScreenEnabled` | Bool | true | Set the scene still as desktop picture (§9.7) |
+| `lockScreenOriginalWallpapers` | written by app-shell | empty | The user's own desktop pictures, per screen |
 | `hideArtWhenPaused` | Bool | false | Plain sleeve and label while not playing |
 | `recentCoverIDs` | written by playback | empty | Recents stack (§6.3) |
 | `window.*` | written by app-shell | none | Window positions |
@@ -859,6 +894,9 @@ Core (architect only): `Package.swift`, `.gitignore`, `docs/spec.md`,
 - **A 30 ms main-thread poll once per second** is accepted in exchange for using
   `NSAppleScript` only where Apple documents it as safe (§5.2).
 - **One display.** Pinned modes use the main screen.
+- **The lock screen shows a still.** One image, at the main screen's pixel size, goes to
+  every screen (other aspect ratios are cropped). Dynamic or per-Space wallpapers are
+  restored only on the Space where the app can read them (§9.7).
 
 ## 16. Manual test plan
 

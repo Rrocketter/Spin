@@ -3,6 +3,7 @@ import AppKit
 
 final class SpinAppDelegate: NSObject, NSApplicationDelegate {
     let windowController = SpinWindowController()
+    private let lockScreen = LockScreenCoordinator()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -12,6 +13,11 @@ final class SpinAppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         AppEnvironment.shared.start()
         windowController.start()
+        lockScreen.start()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        lockScreen.restoreOriginals()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
