@@ -383,6 +383,22 @@ final class LockScreenTests: XCTestCase {
             LockScreenStillKey(scene: .turntable, framing: .close, pixelSize: size))
     }
 
+    func testStillKeyChangesWithCovers() {
+        let size = CGSize(width: 3024, height: 1964)
+        let base = LockScreenStillKey(scene: .turntable, framing: .mid, pixelSize: size, artworkID: "a", recentIDs: ["b"])
+        XCTAssertEqual(base, LockScreenStillKey(scene: .turntable, framing: .mid, pixelSize: size, artworkID: "a", recentIDs: ["b"]))
+        XCTAssertNotEqual(base, LockScreenStillKey(scene: .turntable, framing: .mid, pixelSize: size, artworkID: nil, recentIDs: ["b"]))
+        XCTAssertNotEqual(base, LockScreenStillKey(scene: .turntable, framing: .mid, pixelSize: size, artworkID: "a", recentIDs: ["b", "c"]))
+    }
+
+    func testTightMaskIsSmallerAndSharper() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let tight = LockScreenGeometry.holes(in: screen, others: [], blended: false)[0]
+        let wide = LockScreenGeometry.holes(in: screen, others: [])[0]
+        XCTAssertLessThan(tight.rect.width, wide.rect.width)
+        XCTAssertLessThan(tight.feather, wide.feather)
+    }
+
     func testStillInputOnlyDiffersInSpinAndProgress() {
         let live = SceneInput(isSpinning: true, artwork: nil, recents: [], framing: .close, transparent: false, progress: 0.6)
         let still = LockScreenSceneBuilder.stillInput(from: live)

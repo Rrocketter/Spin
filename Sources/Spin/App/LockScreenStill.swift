@@ -8,16 +8,22 @@ import Metal
 import SceneKit
 import UniformTypeIdentifiers
 
-/// What makes one still differ from the next: scene, framing and size only. Track and
-/// artwork changes never render a new one.
+/// What makes one still differ from the next: scene, framing, size, and the covers shown
+/// (sleeve and label, and the side stack). A new cover renders a new still, so the hole
+/// interior matches the live scene. The 1.5 s debounce merges bursts.
 struct LockScreenStillKey: Equatable {
     var scene: SceneKind
     var framing: Framing
     var pixelWidth: Int
     var pixelHeight: Int
+    /// Id of the cover on the sleeve and label; nil when no art is shown.
+    var artworkID: String?
+    var recentIDs: [String]
 
-    init(scene: SceneKind, framing: Framing, pixelSize: CGSize) {
+    init(scene: SceneKind, framing: Framing, pixelSize: CGSize, artworkID: String? = nil, recentIDs: [String] = []) {
         self.scene = scene
+        self.artworkID = artworkID
+        self.recentIDs = recentIDs
         self.framing = scene.supportsFraming ? framing : .mid
         pixelWidth = Int(pixelSize.width.rounded())
         pixelHeight = Int(pixelSize.height.rounded())
@@ -35,6 +41,13 @@ enum LockScreenStillPlan {
 /// The one place where the live overlay and the still get their scene and input, so
 /// camera, field of view and lighting cannot drift apart.
 enum LockScreenSceneBuilder {
+    /// The still key for `input` (the live input) on a screen of `pixelSize`.
+    static func stillKey(settings: AppSettings, input: SceneInput, pixelSize: CGSize) -> LockScreenStillKey {
+        LockScreenStillKey(
+            scene: settings.scene, framing: settings.framing, pixelSize: pixelSize,
+            artworkID: input.artwork?.id, recentIDs: input.recents.map(\.id))
+    }
+
     /// The overlay's input from settings and playback.
     static func input(settings: AppSettings, store: NowPlayingStore, now: Date = Date()) -> SceneInput {
         SceneInput.make(

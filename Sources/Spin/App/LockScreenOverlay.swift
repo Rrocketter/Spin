@@ -53,7 +53,9 @@ final class LockScreenContentView: NSView {
     private var presentedKind: SceneKind?
     private var cancellables = Set<AnyCancellable>()
     private var progressTimer: Timer?
-    private var maskState: (size: CGSize, others: [CGRect])?
+    private var maskState: (size: CGSize, others: [CGRect], blended: Bool)?
+    /// True when our still is the wallpaper, so the password hole can have a wide soft edge.
+    private var blended = false
     /// Rects of other apps' lock screen windows, in this view's coordinates.
     private var otherHoles: [CGRect] = []
     private(set) var framesPerSecond = 30
@@ -128,6 +130,13 @@ final class LockScreenContentView: NSView {
         maskState = nil
     }
 
+    /// Chooses the wide soft password hole (our still is the wallpaper) or the tight one.
+    func setBlended(_ value: Bool) {
+        guard blended != value else { return }
+        blended = value
+        if scnView != nil { applyMask() }
+    }
+
     /// Sets the clear holes for other apps' lock screen windows and redraws the mask.
     func setOtherHoles(_ rects: [CGRect]) {
         otherHoles = rects
@@ -152,9 +161,10 @@ final class LockScreenContentView: NSView {
     /// One layer mask: the password area and every other window are clear.
     private func applyMask() {
         guard bounds.width > 0, bounds.height > 0 else { return }
-        if let maskState, maskState.size == bounds.size, !LockScreenHoles.changed(maskState.others, otherHoles) { return }
-        maskState = (bounds.size, otherHoles)
-        let holes = LockScreenGeometry.holes(in: bounds, others: otherHoles)
+        if let maskState, maskState.size == bounds.size, maskState.blended == blended,
+            !LockScreenHoles.changed(maskState.others, otherHoles) { return }
+        maskState = (bounds.size, otherHoles, blended)
+        let holes = LockScreenGeometry.holes(in: bounds, others: otherHoles, blended: blended)
         guard let image = LockScreenGeometry.maskImage(size: bounds.size, holes: holes) else { return }
         let mask = CALayer()
         mask.frame = bounds
@@ -214,6 +224,9 @@ final class LockScreenOverlay {
 
     /// Sets the clear holes for other apps' lock screen windows (content view coordinates).
     func setOtherHoles(_ rects: [CGRect]) { content.setOtherHoles(rects) }
+
+    /// True when our still is the wallpaper, so the password hole may be wide and soft.
+    func setBlended(_ value: Bool) { content.setBlended(value) }
 
     /// Shows the overlay on `screen` at `fps`.
     func show(on screen: NSScreen, framesPerSecond fps: Int) {

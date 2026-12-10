@@ -28,6 +28,7 @@ final class LockScreenCoordinator {
     private var lastHoles: [CGRect]?
     private var lastWindows: [ForeignWindow] = []
     private var lockLogged = false
+    private var lockedWorkActive = false
     private let log = Logger(subsystem: "com.local.spin", category: "lockscreen")
 
     // The still behind the holes.
@@ -37,6 +38,12 @@ final class LockScreenCoordinator {
     private var rendering = false
     private var wasEnabled = false
     private var failures = 0
+    private var renderGaveUp = false
+    private var restoreAttempts = 0
+    /// True when our still is the wallpaper of the screen, so the wide soft hole blends.
+    private var blended = false {
+        didSet { overlay.setBlended(blended) }
+    }
 
     static let pollInterval: TimeInterval = 30
 
@@ -88,6 +95,21 @@ final class LockScreenCoordinator {
     private func screenLocked() {
         guard !locked else { return }
         locked = true
+        // A render that gave up is tried again on the next lock.
+        if renderGaveUp, env.settings.lockScreenEnabled {
+            renderGaveUp = false
+            failures = 0
+            scheduleStill()
+        }
+        guard env.settings.lockScreenEnabled else { return }
+        startLockedWork()
+        evaluate()
+    }
+
+    /// Power watch, App Nap guard and window scan. Runs only while locked with the feature on.
+    private func startLockedWork() {
+        guard locked, !lockedWorkActive else { return }
+        lockedWorkActive = true
         power = Self.readPower()
         startPowerWatch()
         lockedAt = Date()
@@ -98,18 +120,23 @@ final class LockScreenCoordinator {
         // The store keeps polling Spotify and nothing here pauses it. Keep App Nap away while locked.
         activity = ProcessInfo.processInfo.beginActivity(
             options: .userInitiatedAllowingIdleSystemSleep, reason: "Spin lock screen overlay")
-        evaluate()
         scanWindows()
     }
 
-    private func screenUnlocked() {
-        guard locked else { return }
-        locked = false
+    private func stopLockedWork() {
+        guard lockedWorkActive else { return }
+        lockedWorkActive = false
         stopPowerWatch()
         stopScanning()
         if !lockLogged { logLock() }
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
+    }
+
+    private func screenUnlocked() {
+        guard locked else { return }
+        locked = false
+        stopLockedWork()
         overlay.hide()
     }
 
@@ -117,9 +144,11 @@ final class LockScreenCoordinator {
     private func evaluate() {
         guard locked else { return }
         guard env.settings.lockScreenEnabled, let screen = Self.targetScreen else {
+            stopLockedWork()
             overlay.hide()
             return
         }
+        startLockedWork()
         let fps = LockScreenPolicy.framesPerSecond(
             power: LockScreenPower(onACPower: power.onACPower, lowPowerMode: env.power.isLowPower))
         if overlay.isShown {
@@ -152,6 +181,8 @@ final class LockScreenCoordinator {
         }
         let elapsed = Date().timeIntervalSince(lockedAt)
         if !lockLogged, elapsed >= LockScreenScan.fastDuration { logLock() }
+        // The windows only matter for the log unless the hidden knob asks for holes.
+        if lockLogged, !LockScreenDebug.foreignHolesEnabled() { return }
         let delay = LockScreenScan.nextInterval(elapsed: elapsed)
         let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in self?.scanWindows() }
         RunLoop.main.add(timer, forMode: .common)
@@ -239,17 +270,22 @@ final class LockScreenCoordinator {
             if wasEnabled { restoreOriginals() }
             wasEnabled = false
             stillKey = nil
+            renderGaveUp = false
+            failures = 0
             return
         }
         wasEnabled = true
         guard let key = currentStillKey(), key != stillKey else { return }
         stillKey = key
+        failures = 0
+        renderGaveUp = false
         scheduleStill()
     }
 
     private func currentStillKey() -> LockScreenStillKey? {
         guard let screen = Self.targetScreen else { return nil }
-        return LockScreenStillKey(scene: env.settings.scene, framing: env.settings.framing, pixelSize: Self.pixelSize(of: screen))
+        let input = LockScreenSceneBuilder.input(settings: env.settings, store: env.store)
+        return LockScreenSceneBuilder.stillKey(settings: env.settings, input: input, pixelSize: Self.pixelSize(of: screen))
     }
 
     private static func pixelSize(of screen: NSScreen) -> CGSize {
@@ -268,6 +304,7 @@ final class LockScreenCoordinator {
         guard !rendering else { return scheduleStill() }
         let size = Self.pixelSize(of: screen)
         let kind = env.settings.scene
+        let key = stillKey
         let input = LockScreenSceneBuilder.stillInput(
             from: LockScreenSceneBuilder.input(settings: env.settings, store: env.store))
         rendering = true
@@ -275,21 +312,27 @@ final class LockScreenCoordinator {
             guard let self else { return }
             self.rendering = false
             guard self.env.settings.lockScreenEnabled else { return }
-            guard let url else { return self.renderFailed() }
+            guard let url else { return self.renderFailed(key: key) }
             self.failures = 0
             self.latestStill = url
             self.applyStill(url)
         }
     }
 
-    /// The still could not be made: forget the key so the same picture is tried again, a few times.
-    private func renderFailed() {
-        NSLog("Spin: could not render the lock screen still (attempt \(failures + 1))")
-        stillKey = nil
-        guard failures < LockScreenStillPlan.maxRetries else { return }
+    /// The still could not be made. Retry the same key a few times, then give up on it.
+    /// The key stays set, so nothing tries again until the key changes or the next lock.
+    private func renderFailed(key: LockScreenStillKey?) {
+        guard key == stillKey else { return scheduleStill() }
+        guard failures < LockScreenStillPlan.maxRetries else {
+            if !renderGaveUp { log.error("could not render the lock screen still; giving up until the scene changes or the next lock") }
+            renderGaveUp = true
+            return
+        }
         failures += 1
+        log.error("could not render the lock screen still (attempt \(self.failures, privacy: .public))")
         DispatchQueue.main.asyncAfter(deadline: .now() + LockScreenStillPlan.retryDelay(afterFailures: failures)) { [weak self] in
-            self?.syncStill()
+            guard let self, self.env.settings.lockScreenEnabled, self.stillKey == key else { return }
+            self.scheduleStill()
         }
     }
 
@@ -306,23 +349,42 @@ final class LockScreenCoordinator {
     /// folder or no file) is never replaced.
     private func applyStill(_ url: URL) {
         guard let screen = Self.targetScreen, let current = workspace.desktopImageURL(for: screen) else { return }
-        if current.resolvingSymlinksInPath() == url.resolvingSymlinksInPath() { return }
+        if current.resolvingSymlinksInPath() == url.resolvingSymlinksInPath() { blended = true; return }
         let key = Self.key(for: screen)
         if originals.isOurs(current) {
             // An older still of ours: only go on when the user's picture is saved.
-            guard originals.original(for: key) != nil else { return }
+            guard originals.original(for: key) != nil else { blended = false; return }
         } else if LockScreenWallpaper.isRestorable(current) {
             originals.recordIfForeign(
                 Self.record(url: current, options: workspace.desktopImageOptions(for: screen)), screen: key)
         } else {
+            // Aerial, dynamic or a folder: the hole would show the user's own picture, so use the tight hole.
+            if blended { log.notice("wallpaper cannot be replaced; using the tight password hole") }
+            blended = false
             return
         }
         do {
             try workspace.setDesktopImageURL(
                 url, for: screen,
                 options: [.imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue, .allowClipping: true])
+            blended = true
         } catch {
+            blended = false
             NSLog("Spin: could not set the lock screen picture: \(error.localizedDescription)")
+        }
+    }
+
+    /// Tries the restore again after a delay, a few times, when setting the picture threw.
+    private func scheduleRestoreRetry() {
+        guard restoreAttempts < LockScreenStillPlan.maxRetries else {
+            log.error("giving up on restoring the wallpaper until the next Space change")
+            restoreAttempts = 0
+            return
+        }
+        restoreAttempts += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + LockScreenStillPlan.retryDelay(afterFailures: restoreAttempts)) { [weak self] in
+            guard let self, !self.env.settings.lockScreenEnabled, !self.originals.screenKeys.isEmpty else { return }
+            self.restoreOriginals()
         }
     }
 
@@ -337,6 +399,7 @@ final class LockScreenCoordinator {
             workspace.desktopImageURL(for: screen).map { (Self.key(for: screen), $0) }
         })
         let restorable = Set(originals.screensToRestore(current: current))
+        var retryRestore = false
         for key in current.keys where originals.original(for: key) != nil {
             guard restorable.contains(key) else { originals.remove(screen: key); continue }
             guard let screen = NSScreen.screens.first(where: { Self.key(for: $0) == key }),
@@ -346,9 +409,17 @@ final class LockScreenCoordinator {
                 try workspace.setDesktopImageURL(record.url, for: screen, options: Self.options(record))
                 originals.remove(screen: key)
             } catch {
-                NSLog("Spin: could not restore the wallpaper: \(error.localizedDescription)")
+                if FileManager.default.fileExists(atPath: record.url.path) {
+                    log.error("could not restore the wallpaper: \(error.localizedDescription, privacy: .public)")
+                    retryRestore = true
+                } else {
+                    // The user's file is gone: drop the record and keep our still. Stills stay while a screen shows one.
+                    log.error("original wallpaper is gone (\(record.url.lastPathComponent, privacy: .public)); keeping the Spin still")
+                    originals.remove(screen: key)
+                }
             }
         }
+        if retryRestore { scheduleRestoreRetry() } else { restoreAttempts = 0 }
         let stillShown = NSScreen.screens.contains { screen in
             workspace.desktopImageURL(for: screen).map(originals.isOurs) ?? false
         }

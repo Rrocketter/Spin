@@ -323,19 +323,29 @@ enum LockScreenGeometry {
     static let maskBottomInset: CGFloat = 24
     static let maskFeather: CGFloat = 90
     static let maskCornerRadius: CGFloat = 64
+    // Used when the wallpaper cannot be replaced by our still (Aerial, dynamic, folders):
+    // the hole shows the user's own picture, so keep it small with a short edge.
+    static let tightMaskSize = CGSize(width: 280, height: 200)
+    static let tightMaskFeather: CGFloat = 24
+    static let tightMaskCornerRadius: CGFloat = 32
 
     /// The clear region at the bottom centre, where macOS draws the user picture and
     /// the password field. The mask edge is feathered about `maskFeather / 2` points
     /// to each side of this rectangle, so it is fully clear a little inside it.
-    static func maskRect(in bounds: CGRect) -> CGRect {
-        CGRect(
-            x: bounds.midX - maskSize.width / 2, y: bounds.minY + maskBottomInset,
-            width: maskSize.width, height: maskSize.height)
+    static func maskRect(in bounds: CGRect, blended: Bool = true) -> CGRect {
+        let size = blended ? maskSize : tightMaskSize
+        return CGRect(
+            x: bounds.midX - size.width / 2, y: bounds.minY + maskBottomInset,
+            width: size.width, height: size.height)
     }
 
     /// All holes of the overlay: the password area first, then one per other window.
-    static func holes(in bounds: CGRect, others: [CGRect]) -> [LockScreenHole] {
-        [LockScreenHole(rect: maskRect(in: bounds), cornerRadius: maskCornerRadius, feather: maskFeather)]
+    /// `blended` is false when our still is not the wallpaper: then the password hole is tight.
+    static func holes(in bounds: CGRect, others: [CGRect], blended: Bool = true) -> [LockScreenHole] {
+        [LockScreenHole(
+            rect: maskRect(in: bounds, blended: blended),
+            cornerRadius: blended ? maskCornerRadius : tightMaskCornerRadius,
+            feather: blended ? maskFeather : tightMaskFeather)]
             + others.map {
                 LockScreenHole(rect: $0, cornerRadius: LockScreenHoles.cornerRadius, feather: LockScreenHoles.feather)
             }
