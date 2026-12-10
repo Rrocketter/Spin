@@ -62,6 +62,13 @@ struct OriginalWallpaperStore {
 
     func removeAll() { defaults.removeObject(forKey: Self.key) }
 
+    /// Forgets the record of one screen and Space.
+    func remove(screen: String) {
+        var records = all
+        guard records.removeValue(forKey: screen) != nil else { return }
+        save(records)
+    }
+
     func original(for screen: String) -> WallpaperRecord? { all[screen] }
 
     /// Saves `current` as the original of `screen` unless it is one of our files.

@@ -141,6 +141,15 @@ final class LockScreenTests: XCTestCase {
         XCTAssertTrue(store.screenKeys.isEmpty)
     }
 
+    func testRemoveForgetsOneScreenOnly() throws {
+        let store = OriginalWallpaperStore(defaults: defaults(), folder: try tempDirectory())
+        let record = WallpaperRecord(url: URL(fileURLWithPath: "/a.png"), scaling: 0, allowClipping: true, fill: nil)
+        store.recordIfForeign(record, screen: "A@1")
+        store.recordIfForeign(record, screen: "A@2")
+        store.remove(screen: "A@1")
+        XCTAssertEqual(store.screenKeys, ["A@2"])
+    }
+
     // MARK: Layout decision
 
     private func power(ac: Bool, battery: Int?, low: Bool = false) -> LockScreenPower {

@@ -263,13 +263,16 @@ final class LockScreenOverlay {
     private let content = LockScreenContentView(frame: .zero)
     private var delegated = false
     private var hideToken = 0
+    /// True from `hide()` until the fade ends or `show()` runs again.
+    private var hiding = false
 
-    var isShown: Bool { content.isAttached }
+    var isShown: Bool { content.isAttached && !hiding }
     var layout: LockScreenLayout? { content.currentLayout }
 
     /// Shows the overlay in `layout` on `screen`, or switches its layout.
     func show(layout: LockScreenLayout, on screen: NSScreen) {
         hideToken += 1
+        hiding = false
         guard SkyLight.shared != nil else { return }
         let window = ensureWindow(screen: screen)
         if window.frame != screen.frame { window.setFrame(screen.frame, display: true) }
@@ -303,12 +306,14 @@ final class LockScreenOverlay {
     func hide() {
         guard let window, isShown else { return }
         hideToken += 1
+        hiding = true
         let token = hideToken
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.3
             window.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             guard let self, self.hideToken == token else { return }
+            self.hiding = false
             window.orderOut(nil)
             self.content.detach()
         })

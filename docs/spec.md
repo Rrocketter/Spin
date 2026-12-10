@@ -740,8 +740,11 @@ missing, the overlay stays off and nothing else changes. Files in `Sources/Spin/
 - **Old wallpaper still.** Earlier versions set a rendered still as the desktop picture.
   At launch, if a saved original (`lockScreenOriginalWallpapers`) exists and a screen still
   shows one of our stills in `~/Library/Application Support/Spin/LockScreen/`, the original
-  is put back. When no screen shows one of our stills any more, the records are cleared and
-  the still files are deleted.
+  is put back and that record is forgotten. The desktop picture can only be read for the
+  Space on screen, so Spin checks again on every Space change while records remain. A
+  record on a Space that no longer shows one of our stills is dropped. The still files
+  are deleted only when no record is left and no screen shows one of our stills. A Space
+  that the user never visits keeps its record and the still files until they do.
 
 ## 10. Menu bar
 
@@ -957,3 +960,6 @@ Run after all packages are merged, from `build/Spin.app`.
 19. Unlock: the overlay fades out. Activity Monitor shows Spin's CPU near idle.
 20. Upgrade check: with a still of ours set as the desktop picture and a saved original,
     launch. Your own wallpaper comes back and the old still files are deleted.
+21. Upgrade check on two Spaces: set a still of ours and a saved original on two Spaces,
+    launch on the first. Only the first Space is restored and the still files stay.
+    Switch to the second Space: its wallpaper comes back, then the still files are deleted.

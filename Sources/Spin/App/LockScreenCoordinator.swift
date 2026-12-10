@@ -40,6 +40,14 @@ final class LockScreenCoordinator {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.screenUnlocked() }
             .store(in: &cancellables)
+        // The desktop picture can only be read for the Space on screen, so restore again on each Space.
+        workspace.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, !self.originals.screenKeys.isEmpty else { return }
+                self.restoreLegacyWallpaper()
+            }
+            .store(in: &cancellables)
         env.changes
             .sink { [weak self] in self?.evaluate() }
             .store(in: &cancellables)
@@ -143,18 +151,23 @@ final class LockScreenCoordinator {
 
     /// An older version set a still as the desktop picture. When a record of the
     /// user's own picture exists and a screen still shows one of our stills, put the
-    /// original back. When no screen shows one of our stills any more, forget the
-    /// records and delete the still files.
+    /// original back and forget that record. The picture can only be read for the Space
+    /// on screen, so this runs again on every Space change while records remain. The
+    /// still files are deleted only when no record is left and no screen shows a still.
     func restoreLegacyWallpaper() {
         let current = Dictionary(uniqueKeysWithValues: NSScreen.screens.compactMap { screen in
             workspace.desktopImageURL(for: screen).map { (Self.key(for: screen), $0) }
         })
-        for key in originals.screensToRestore(current: current) {
+        let restorable = Set(originals.screensToRestore(current: current))
+        for key in current.keys where originals.original(for: key) != nil {
+            // A record on a Space that no longer shows a still of ours is stale: the user changed it.
+            guard restorable.contains(key) else { originals.remove(screen: key); continue }
             guard let screen = NSScreen.screens.first(where: { Self.key(for: $0) == key }),
                 let record = originals.original(for: key)
             else { continue }
             do {
                 try workspace.setDesktopImageURL(record.url, for: screen, options: Self.options(record))
+                originals.remove(screen: key)
             } catch {
                 NSLog("Spin: could not restore the wallpaper: \(error.localizedDescription)")
             }
@@ -162,8 +175,7 @@ final class LockScreenCoordinator {
         let stillShown = NSScreen.screens.contains { screen in
             workspace.desktopImageURL(for: screen).map(originals.isOurs) ?? false
         }
-        guard !stillShown else { return }
-        originals.removeAll()
+        guard !stillShown, originals.screenKeys.isEmpty else { return }
         LockScreenFiles.removeStills(in: directory)
     }
 
