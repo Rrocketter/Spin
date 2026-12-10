@@ -1,0 +1,111 @@
+// CORE (owned by the architect). Do not edit in a package.
+import Combine
+import CoreGraphics
+import Foundation
+
+enum SceneKind: String, CaseIterable, Identifiable {
+    case listeningRoom, afterHours, turntable
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .listeningRoom: return "Listening Room"
+        case .afterHours: return "After Hours"
+        case .turntable: return "Turntable"
+        }
+    }
+
+    /// Wide / Mid / Close apply to the two rooms only.
+    var supportsFraming: Bool { self != .turntable }
+
+    /// The two rooms stop rendering in Low Power Mode (spec §11).
+    var pausesInLowPowerMode: Bool { self != .turntable }
+}
+
+enum Framing: String, CaseIterable, Identifiable {
+    case wide, mid, close
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .wide: return "Wide"
+        case .mid: return "Mid"
+        case .close: return "Close"
+        }
+    }
+}
+
+/// Window size used by transparent mode (spec §9.3). Points, 3:2.
+enum DisplaySize: String, CaseIterable, Identifiable {
+    case small, medium, large
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .small: return "Small"
+        case .medium: return "Medium"
+        case .large: return "Large"
+        }
+    }
+
+    var windowSize: CGSize {
+        switch self {
+        case .small: return CGSize(width: 390, height: 260)
+        case .medium: return CGSize(width: 570, height: 380)
+        case .large: return CGSize(width: 840, height: 560)
+        }
+    }
+}
+
+/// UserDefaults keys. `AppSettings` is the only writer.
+enum SettingsKey {
+    static let scene = "scene"
+    static let framing = "framing"
+    static let transparent = "transparent"
+    static let displaySize = "displaySize"
+    static let pinToDesktop = "pinToDesktop"
+    static let hideArtWhenPaused = "hideArtWhenPaused"
+    /// Written by the playback package: album keys of the recents stack.
+    static let recentCoverIDs = "recentCoverIDs"
+}
+
+/// Persisted user settings. Main thread only. Bind from SwiftUI with
+/// `@EnvironmentObject var settings: AppSettings` and `$settings.scene`.
+/// Launch at login is not stored here: `SMAppService.mainApp.status` is the truth.
+final class AppSettings: ObservableObject {
+    private let defaults: UserDefaults
+
+    @Published var scene: SceneKind { didSet { defaults.set(scene.rawValue, forKey: SettingsKey.scene) } }
+    @Published var framing: Framing { didSet { defaults.set(framing.rawValue, forKey: SettingsKey.framing) } }
+    /// Transparent mode: the turntable rig alone, no backdrop, clear window.
+    @Published var transparent: Bool { didSet { defaults.set(transparent, forKey: SettingsKey.transparent) } }
+    @Published var displaySize: DisplaySize { didSet { defaults.set(displaySize.rawValue, forKey: SettingsKey.displaySize) } }
+    /// Borderless desktop-level window instead of a normal window (spec §9).
+    @Published var pinToDesktop: Bool { didSet { defaults.set(pinToDesktop, forKey: SettingsKey.pinToDesktop) } }
+    @Published var hideArtWhenPaused: Bool { didSet { defaults.set(hideArtWhenPaused, forKey: SettingsKey.hideArtWhenPaused) } }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        scene = defaults.string(forKey: SettingsKey.scene).flatMap(SceneKind.init(rawValue:)) ?? .listeningRoom
+        framing = defaults.string(forKey: SettingsKey.framing).flatMap(Framing.init(rawValue:)) ?? .mid
+        transparent = defaults.bool(forKey: SettingsKey.transparent)
+        displaySize = defaults.string(forKey: SettingsKey.displaySize).flatMap(DisplaySize.init(rawValue:)) ?? .medium
+        pinToDesktop = defaults.bool(forKey: SettingsKey.pinToDesktop)
+        hideArtWhenPaused = defaults.bool(forKey: SettingsKey.hideArtWhenPaused)
+    }
+
+    /// The scene actually shown. Transparent mode always shows the turntable.
+    var effectiveScene: SceneKind { transparent ? .turntable : scene }
+
+    /// The framing actually used. Scenes without framings always get `.mid`.
+    var effectiveFraming: Framing { effectiveScene.supportsFraming ? framing : .mid }
+
+    /// Picking a scene from the menu leaves transparent mode (spec §10).
+    func select(scene newScene: SceneKind) {
+        if transparent { transparent = false }
+        if scene != newScene { scene = newScene }
+    }
+}

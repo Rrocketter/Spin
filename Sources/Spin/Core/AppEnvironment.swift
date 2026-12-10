@@ -1,0 +1,103 @@
+// CORE (owned by the architect). Do not edit in a package.
+import Combine
+import Foundation
+
+/// Tracks macOS Low Power Mode. Main thread only.
+final class PowerMonitor: ObservableObject {
+    @Published private(set) var isLowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
+    private var observer: NSObjectProtocol?
+
+    init() {
+        observer = NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            let value = ProcessInfo.processInfo.isLowPowerModeEnabled
+            if self?.isLowPower != value { self?.isLowPower = value }
+        }
+    }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+}
+
+/// Pointer state shared between the window (which owns the AppKit tracking
+/// area) and the overlay (which shows the hover controls). Main thread only.
+final class InteractionState: ObservableObject {
+    /// True while the pointer is inside the Spin window. Written by the app shell.
+    @Published var isHovering = false
+    /// False when the window cannot receive mouse events at all (wallpaper
+    /// mode, spec §9.2). The overlay then never shows hover controls.
+    @Published var acceptsMouse = true
+}
+
+/// Pure rules for when and how fast to render (spec §11).
+enum RenderPolicy {
+    /// The two rooms stop rendering in Low Power Mode. The turntable keeps going.
+    static func isPaused(scene: SceneKind, lowPower: Bool) -> Bool {
+        lowPower && scene.pausesInLowPowerMode
+    }
+
+    static func preferredFramesPerSecond(lowPower: Bool) -> Int {
+        lowPower ? 30 : 60
+    }
+}
+
+/// Owns the shared objects and the glue between them. Main thread only.
+/// The app shell calls `AppEnvironment.shared.start()` once at launch and
+/// injects `settings`, `store`, `power` and `interaction` into SwiftUI with
+/// `.environmentObject`.
+final class AppEnvironment {
+    static let shared = AppEnvironment()
+
+    let settings: AppSettings
+    let store: NowPlayingStore
+    let power: PowerMonitor
+    let interaction: InteractionState
+    private(set) var playback: PlaybackCoordinator?
+
+    init(defaults: UserDefaults = .standard) {
+        settings = AppSettings(defaults: defaults)
+        store = NowPlayingStore()
+        power = PowerMonitor()
+        interaction = InteractionState()
+    }
+
+    /// Starts playback tracking (Spotify or standalone). Idempotent.
+    func start() {
+        guard playback == nil else { return }
+        let coordinator = PlaybackCoordinator(store: store)
+        store.commandHandler = coordinator
+        playback = coordinator
+        coordinator.start()
+    }
+
+    /// Fires on the main run loop after any setting, playback value or power
+    /// state changed. Subscribers then read `sceneInput()` / `isRenderingPaused`.
+    var changes: AnyPublisher<Void, Never> {
+        Publishers.Merge3(
+            settings.objectWillChange.map { _ in () },
+            store.objectWillChange.map { _ in () },
+            power.objectWillChange.map { _ in () }
+        )
+        .receive(on: RunLoop.main)
+        .eraseToAnyPublisher()
+    }
+
+    /// The current input for whichever scene is showing.
+    func sceneInput(at now: Date = Date()) -> SceneInput {
+        SceneInput.make(
+            snapshot: store.snapshot,
+            artwork: store.artwork,
+            recents: store.recents,
+            framing: settings.effectiveFraming,
+            transparent: settings.transparent,
+            hideArtWhenPaused: settings.hideArtWhenPaused,
+            now: now)
+    }
+
+    /// True when the visible scene must not render continuously (spec §11).
+    var isRenderingPaused: Bool {
+        RenderPolicy.isPaused(scene: settings.effectiveScene, lowPower: power.isLowPower)
+    }
+}
