@@ -909,18 +909,26 @@ Run after all packages are merged, from `build/Spin.app`.
 3. Pause in Spotify. The platter slows and stops, the tonearm returns. Resume: it
    goes back onto the record.
 4. Skip through three albums. The stack grows, newest on top.
-5. Hover the window while another app is frontmost. Controls appear; one click on
+5. Choose Display > Window. Hover the window while another app is frontmost. Controls appear; one click on
    Next changes the track.
 6. Switch scenes and framings from the menu. Each change is smooth.
 7. Turn on Hide Artwork When Paused and pause. Sleeve and label go plain; the stack
    stays.
-8. Turn on Transparent Mode. The rig floats over the wallpaper with clean edges. Try
-   all three sizes, drag it, then pin it to the desktop.
-9. Turn transparent off and pin to desktop. The scene becomes the wallpaper behind
-   the desktop icons; the menu transport items still work.
+8. Choose Display > Floating. The rig floats over the wallpaper with clean edges. Try
+   all three sizes and drag it.
+9. Choose Pin Floating to Desktop, then Display > Wallpaper. The scene becomes the
+   wallpaper behind the desktop icons; the menu transport items still work.
 10. Enable Low Power Mode. The rooms freeze but follow track changes; the Turntable
     scene keeps moving.
-11. Close the window. The menu bar icon stays. Show Window brings it back.
+11. Choose Display > Window and close the window. The menu bar icon stays. Show Window brings it back.
 12. Toggle Launch at Login and check System Settings > General > Login Items.
 13. Quit Spotify. The app returns to the built-in records.
 14. Quit and relaunch Spin. Settings and the recents stack are restored.
+15. First launch with no saved settings opens no normal window: the scene is the wallpaper.
+16. Existing install: launch with settings from the older version. Check that the
+    display mode and the Show on Lock Screen default are migrated as the spec says.
+17. Turn on Show on Lock Screen, lock the screen, and check it shows a still of the scene.
+    Pause and resume, then lock again: the tonearm matches the playback state.
+18. Turn Show on Lock Screen off, and then quit with it on. Your own wallpaper comes back each time.
+19. Crash recovery: with it on, force quit Spin, turn the setting off in defaults, relaunch.
+    Your own wallpaper comes back.

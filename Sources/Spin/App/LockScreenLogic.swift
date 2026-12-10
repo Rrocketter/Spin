@@ -132,6 +132,8 @@ enum LockScreenPlan {
         var framing: Framing
         var trackID: String?
         var artworkID: String?
+        /// The tonearm sits on the record or off it.
+        var isSpinning: Bool
     }
 
     /// The cover is final: it is the real one, its stand-in after a failed load,

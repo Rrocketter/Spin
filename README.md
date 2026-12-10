@@ -37,7 +37,7 @@ Run the tests with `swift test`.
 
 ## What you get
 
-Spin lives in the menu bar and has no Dock icon. Closing its window keeps it running, and "Show Window" brings the window back. The menu has these items:
+Spin lives in the menu bar and has no Dock icon. In Window mode, closing the window keeps Spin running and "Show Window" brings it back. Pick Display > Window to get a normal window. The menu has these items:
 
 - The current track, then Play/Pause, Next and Previous.
 - Display: Wallpaper (the default), Window or Floating.

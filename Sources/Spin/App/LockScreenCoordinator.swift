@@ -4,6 +4,10 @@
 import AppKit
 import Combine
 
+@_silgen_name("CGSMainConnectionID") private func CGSMainConnectionID() -> Int32
+@_silgen_name("CGSManagedDisplayGetCurrentSpace")
+private func CGSManagedDisplayGetCurrentSpace(_ connection: Int32, _ display: CFString) -> Int
+
 final class LockScreenCoordinator {
     private let env = AppEnvironment.shared
     private let workspace = NSWorkspace.shared
@@ -16,6 +20,7 @@ final class LockScreenCoordinator {
     private var rendering = false
     private var latestFile: URL?
     private var wasEnabled = false
+    private var failures = 0
 
     init(directory: URL = LockScreenFiles.defaultDirectory) {
         self.directory = directory
@@ -104,7 +109,8 @@ final class LockScreenCoordinator {
             snapshot: store.snapshot, artwork: store.artwork, recents: store.recents,
             framing: framing, transparent: false, hideArtWhenPaused: settings.hideArtWhenPaused)
         let key = LockScreenPlan.Key(
-            scene: kind, framing: framing, trackID: store.snapshot.track?.id, artworkID: input.artwork?.id)
+            scene: kind, framing: framing, trackID: store.snapshot.track?.id, artworkID: input.artwork?.id,
+            isSpinning: input.isSpinning)
         return Request(key: key, kind: kind, input: input, card: .init(track: store.snapshot.track))
     }
 
@@ -123,9 +129,22 @@ final class LockScreenCoordinator {
         ) { [weak self] url in
             guard let self else { return }
             self.rendering = false
-            guard let url, self.env.settings.lockScreenEnabled else { return }
+            guard self.env.settings.lockScreenEnabled else { return }
+            guard let url else { return self.renderFailed() }
+            self.failures = 0
             self.latestFile = url
             self.apply(url)
+        }
+    }
+
+    /// The still could not be made: forget the key so the same picture is tried again, a few times.
+    private func renderFailed() {
+        NSLog("Spin: could not render the lock screen still (attempt \(failures + 1))")
+        lastKey = nil
+        guard failures < 3 else { return }
+        failures += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(failures) * 5) { [weak self] in
+            self?.handleChange()
         }
     }
 
@@ -137,9 +156,15 @@ final class LockScreenCoordinator {
             let current = workspace.desktopImageURL(for: screen)
             if current?.resolvingSymlinksInPath() == url.resolvingSymlinksInPath() { continue }
             let key = Self.key(for: screen)
-            let currentOptions = workspace.desktopImageOptions(for: screen)
-            if let current {
-                originals.recordIfForeign(Self.record(url: current, options: currentOptions), screen: key)
+            if let current, originals.isOurs(current) {
+                // Ours already (an older still): only go on when the user's picture is saved.
+                guard originals.original(for: key) != nil else { continue }
+            } else if let current, Self.isPlainImageFile(current) {
+                originals.recordIfForeign(
+                    Self.record(url: current, options: workspace.desktopImageOptions(for: screen)), screen: key)
+            } else {
+                // Aerial, folder, album or dynamic picture: it cannot be put back, so leave it alone.
+                continue
             }
             do {
                 try workspace.setDesktopImageURL(
@@ -153,12 +178,21 @@ final class LockScreenCoordinator {
 
     // MARK: Conversions
 
-    /// Stable across launches, unlike the display id.
+    static func isPlainImageFile(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return url.isFileURL && FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+            && !isDirectory.boolValue
+    }
+
+    /// The screen and the Space it shows now. The desktop picture is set per Space,
+    /// so each Space keeps its own record. The display id is not stable across launches.
     static func key(for screen: NSScreen) -> String {
         guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-            let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue()
+            let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue(),
+            let text = CFUUIDCreateString(nil, uuid) as String?
         else { return "main" }
-        return CFUUIDCreateString(nil, uuid) as String
+        let space = CGSManagedDisplayGetCurrentSpace(CGSMainConnectionID(), text as CFString)
+        return "\(text)@\(space)"
     }
 
     static func record(url: URL, options: [NSWorkspace.DesktopImageOptionKey: Any]?) -> WallpaperRecord {
