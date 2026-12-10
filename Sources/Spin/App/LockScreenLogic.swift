@@ -1,7 +1,8 @@
 // PACKAGE: app-shell. Pure rules for the live lock screen overlay (spec §9.7):
 // the frame rate, the clear holes (the password area and other apps' lock screen
-// windows), the scan schedule, and the leftover bookkeeping that lets us put the user's own wallpaper back after an older
-// version that set a still. No AppKit side effects, so tests reach it.
+// windows), the scan schedule, the hidden debug knobs, and the bookkeeping that lets
+// us put the user's own wallpaper back after the matching still replaced it.
+// No AppKit side effects, so tests reach it.
 import CoreGraphics
 import CoreImage
 import Foundation
@@ -99,13 +100,37 @@ struct OriginalWallpaperStore {
     }
 }
 
-/// Where the old wallpaper stills were written. Only used to clean them up.
+/// Where the stills are written and how many are kept.
 enum LockScreenFiles {
+    static let keep = 2
     static let prefix = "spin-"
 
     static var defaultDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Spin/LockScreen", isDirectory: true)
+    }
+
+    /// A name that has never been used: macOS caches desktop pictures by URL.
+    /// The zero padded milliseconds sort in time order.
+    static func newFileURL(in directory: URL, now: Date = Date()) -> URL {
+        let millis = String(format: "%015ld", Int(now.timeIntervalSince1970 * 1000))
+        let unique = UUID().uuidString.prefix(8).lowercased()
+        return directory.appendingPathComponent("\(prefix)\(millis)-\(unique).png")
+    }
+
+    /// Deletes all but the newest `keep` stills. Returns the deleted files.
+    @discardableResult
+    static func rotate(in directory: URL, keep: Int = LockScreenFiles.keep) -> [URL] {
+        let manager = FileManager.default
+        let files = (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        let stills = files
+            .filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "png" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+        var removed: [URL] = []
+        for file in stills.dropFirst(keep) where (try? manager.removeItem(at: file)) != nil {
+            removed.append(file)
+        }
+        return removed
     }
 
     /// Deletes every still (`spin-*.png`) in `directory`. Other files stay. Returns the deleted files.
@@ -116,6 +141,45 @@ enum LockScreenFiles {
         return files
             .filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "png" }
             .filter { (try? manager.removeItem(at: $0)) != nil }
+    }
+}
+
+/// Which desktop pictures Spin can put back later.
+enum LockScreenWallpaper {
+    static let stillExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "bmp", "webp"]
+
+    /// True for a plain image file. Aerial videos, folders, albums and dynamic pictures
+    /// (the idle asset store) are not restorable, so Spin leaves such a screen alone.
+    static func isRestorable(_ url: URL) -> Bool {
+        guard url.isFileURL, stillExtensions.contains(url.pathExtension.lowercased()),
+            !url.path.contains("/com.apple.idleassetsd/")
+        else { return false }
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && !isDirectory.boolValue
+    }
+}
+
+/// Hidden knobs, read from UserDefaults only. There is no UI for them.
+enum LockScreenDebug {
+    static let spaceLevelKey = "debug.lockSpaceLevel"
+    static let windowLevelKey = "debug.lockWindowLevel"
+    static let foreignHolesKey = "debug.lockForeignHoles"
+    static let defaultSpaceLevel = 400
+
+    /// SkyLight space level of the overlay. Default 400.
+    static func spaceLevel(_ defaults: UserDefaults = .standard) -> Int {
+        (defaults.object(forKey: spaceLevelKey) as? NSNumber)?.intValue ?? defaultSpaceLevel
+    }
+
+    /// Window level of the overlay. Default `CGShieldingWindowLevel()`.
+    static func windowLevel(_ defaults: UserDefaults = .standard, shielding: Int = Int(CGShieldingWindowLevel())) -> Int {
+        (defaults.object(forKey: windowLevelKey) as? NSNumber)?.intValue ?? shielding
+    }
+
+    /// Whether other apps' lock screen windows get a clear hole. Default off: the
+    /// overlay covers them, so only Spin's own lock screen shows.
+    static func foreignHolesEnabled(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: foreignHolesKey)
     }
 }
 
@@ -148,6 +212,11 @@ struct ForeignWindow: Equatable {
     var bounds: CGRect
     /// `kCGWindowOwnerName`; empty when the window list does not give one.
     var ownerName: String = ""
+
+    /// One line for the debug log: owner, layer and bounds.
+    var logDescription: String {
+        "\(ownerName.isEmpty ? "?" : ownerName) layer=\(layer) bounds=\(Int(bounds.minX)),\(Int(bounds.minY)) \(Int(bounds.width))x\(Int(bounds.height))"
+    }
 
     /// Reads one entry of the window list. Nil when a needed key is missing.
     init?(info: [String: Any]) {
@@ -249,12 +318,11 @@ enum LockScreenScan {
 
 /// Frames in the overlay window's own coordinates (origin bottom left, points).
 enum LockScreenGeometry {
-    static let maskSize = CGSize(width: 360, height: 260)
-    static let maskBottomInset: CGFloat = 40
-    static let maskFeather: CGFloat = 40
-    static let maskCornerRadius: CGFloat = 44
-    /// The top part of the screen that is darkened for the clock.
-    static let topShadeFraction: CGFloat = 0.25
+    // Both sides of the hole show the same scene, so a large, soft edge is a cross-fade.
+    static let maskSize = CGSize(width: 420, height: 300)
+    static let maskBottomInset: CGFloat = 24
+    static let maskFeather: CGFloat = 90
+    static let maskCornerRadius: CGFloat = 64
 
     /// The clear region at the bottom centre, where macOS draws the user picture and
     /// the password field. The mask edge is feathered about `maskFeather / 2` points

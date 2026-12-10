@@ -16,5 +16,9 @@ final class SpinAppDelegate: NSObject, NSApplicationDelegate {
         lockScreen.start()
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        lockScreen.stop()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }

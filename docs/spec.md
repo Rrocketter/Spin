@@ -702,7 +702,8 @@ goes stale while the user skips songs. Spin instead puts a live window above the
 screen, with the private SkyLight API (`SkyLight.swift`, adapted from SkyLightWindow by
 Lakr Aream, MIT License). It may break on a future macOS. If the SkyLight symbols are
 missing, the overlay stays off and nothing else changes. Files in `Sources/Spin/App/`:
-`SkyLight`, `LockScreenOverlay`, `LockScreenCoordinator`, `LockScreenLogic`.
+`SkyLight`, `LockScreenOverlay`, `LockScreenCoordinator`, `LockScreenLogic`,
+`LockScreenClock`, `LockScreenStill`.
 
 - **Lock and unlock.** `DistributedNotificationCenter` notifications
   `com.apple.screenIsLocked` and `com.apple.screenIsUnlocked`. On lock the overlay fades
@@ -719,18 +720,53 @@ missing, the overlay stays off and nothing else changes. Files in `Sources/Spin/
   keys are then deleted. There is no Card layout, no Auto mode and no battery threshold.
 - **Scene.** Always the full screen layout: the user's scene and framing (`settings.scene`,
   not transparent), live across the screen, on battery too, with title, artist and
-  progress bottom left. The top 25 % is darkened with a gradient so the clock stays
-  readable.
+  progress bottom left. There is no top gradient and no hole at the top.
+- **Own clock** (`LockScreenClock`). Spin draws its own date and time at top centre, over
+  the scene, where macOS draws its clock (which the opaque overlay hides). Date: SF Pro
+  semibold 22 pt, baseline 9 % of the height below the top, text such as "Thursday,
+  December 10". Time: SF Pro Rounded bold, 10.5 % of the screen height, baseline one cap
+  height (0.72 x font size) plus 1.6 % of the height below the date baseline. Both are
+  translucent white (0.88 and 0.9) with a soft shadow. 12 or 24 hour style follows the
+  locale (`DateFormatter` template `jmm`, AM/PM mark dropped). A timer fires just after
+  the next minute boundary (`delayToNextMinute`) and re-arms itself each time; the clock
+  also redraws on lock. The geometry is `LockScreenClockLayout.make(in:)`.
+- **Matching still.** macOS draws the lock screen from the desktop picture, captured when
+  the screen locks, and that is what shows through the holes. While Live Lock Screen is
+  on, Spin sets the desktop picture of the main screen to a still of the same scene, with
+  no text and no clock, at the screen's pixel size (`LockScreenStillRenderer`, a fresh
+  `SCNRenderer` on a background queue). `LockScreenSceneBuilder` builds both the live scene
+  and the still, with the same camera, aspect, field of view, lighting and `SceneInput`,
+  except that the still has the record at rest and progress 0. Re-render triggers
+  (`LockScreenStillKey`): scene, framing and pixel size only, never a track change. Spin
+  uses the current artwork when it renders. Renders wait 1.5 s after a change, run at
+  launch and on screen size change, and retry up to 3 times. Files are
+  `spin-<millis>-<id>.png` in `~/Library/Application Support/Spin/LockScreen/`, a new name
+  each time (macOS caches by URL); the newest 2 stay. The desktop picture is set in every
+  display mode; it only matters on the lock screen, because Wallpaper mode hides it behind
+  Spin's own window.
+- **Original wallpaper** (`OriginalWallpaperStore`, per screen and Space). Before the first
+  set, Spin records the user's picture and its options. It never records one of its own
+  files. Only a plain image file is recorded (png, jpg, heic, tiff, gif, bmp, webp, not in the
+  idle asset store); for an Aerial, dynamic, folder or missing picture Spin sets nothing.
+  The original is put back when Live Lock Screen is turned off, in
+  `applicationWillTerminate`, and at launch when the toggle is off (crash recovery). The
+  still is applied again on `activeSpaceDidChange`. The picture can only be read and set
+  for the Space on screen, so a Space that Spin never restored keeps its still until the
+  user visits it with Spin running.
 - **Frame rate** (`LockScreenPolicy.framesPerSecond`). 60 fps on AC power, 30 fps on
   battery or in Low Power Mode. Spin does not pause the two rooms in Low Power Mode here:
   a frozen scene would look broken on a lock screen. The rate is chosen at lock time and
   checked again on every setting or Low Power change, on
   `IOPSNotificationCreateRunLoopSource` power notifications, and by a 30 s poll, while locked.
 - **Holes.** One `CALayer` mask on the content view, built as one image
-  (`LockScreenGeometry.maskImage`), is clear inside every hole and opaque elsewhere:
-  1. The password area: 360 x 260 pt, centred at the bottom, 40 pt above the edge
-     (`LockScreenGeometry.maskRect`), corner radius 44, feather 40.
-  2. Windows of other apps (`LockScreenHoles.rects`). While locked, Spin reads
+  (`LockScreenGeometry.maskImage`), is clear inside every hole and opaque elsewhere. The
+  still behind the holes matches the scene, so the feathered edges cross-fade between
+  identical imagery:
+  1. The password area: 420 x 300 pt, centred at the bottom, 24 pt above the edge
+     (`LockScreenGeometry.maskRect`), corner radius 64, feather 90.
+  2. Windows of other apps (`LockScreenHoles.rects`). These holes are off by default, so
+     the overlay covers panels such as the Isle music player and only Spin shows. The
+     hidden default `debug.lockForeignHoles` (Bool) turns them on. While locked, Spin reads
      `CGWindowListCopyWindowInfo(.optionOnScreenOnly)` and keeps windows that are not
      owned by Spin's pid, have layer at least `CGShieldingWindowLevel() - 1`, alpha above
      0.01, touch the overlay's screen, and are smaller than 70 % of the screen in both
@@ -744,20 +780,19 @@ missing, the overlay stays off and nothing else changes. Files in `Sources/Spin/
   3. Schedule (`LockScreenScan`). A scan right after lock, then every 0.5 s for the first
      5 s, then every 2 s while locked. The mask is rebuilt only when the rounded, sorted
      rect set changes (`LockScreenHoles.changed`). Scanning stops on unlock.
+- **Debug knobs.** Hidden, in UserDefaults only, no UI, read when the overlay is created:
+  `debug.lockSpaceLevel` (Int, default 400, the SkyLight space level),
+  `debug.lockWindowLevel` (Int, default `CGShieldingWindowLevel()`), and
+  `debug.lockForeignHoles` (Bool, default false). They allow trying the overlay below the
+  macOS lock UI without a rebuild. Once per lock (5 s after the lock, or at unlock if that
+  comes first) Spin logs the windows seen with layer above 0 (owner, layer, bounds), the
+  holes chosen and the knob values, with `os.Logger` subsystem `com.local.spin`, category
+  `lockscreen`, level notice.
 - **Cost.** The SCNView and scene exist only while locked: on unlock the view is paused
   (`isPlaying` false, `rendersContinuously` false), the scene is cleared and everything is
   released. The overlay reads `AppEnvironment.shared.store`. Nothing stops Spotify polling
   on lock or when a window is occluded; while locked, Spin also holds a
   `userInitiatedAllowingIdleSystemSleep` activity so App Nap cannot slow the polling.
-- **Old wallpaper still.** Earlier versions set a rendered still as the desktop picture.
-  At launch, if a saved original (`lockScreenOriginalWallpapers`) exists and a screen still
-  shows one of our stills in `~/Library/Application Support/Spin/LockScreen/`, the original
-  is put back and that record is forgotten. The desktop picture can only be read for the
-  Space on screen, so Spin checks again on every Space change while records remain. A
-  record on a Space that no longer shows one of our stills is dropped. The still files
-  are deleted only when no record is left and no screen shows one of our stills. A Space
-  that the user never visits keeps its record and the still files until they do.
-
 ## 10. Menu bar
 
 Owner: app-shell. A `MenuBarExtra` in menu style with an SF Symbol icon.

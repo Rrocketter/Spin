@@ -43,7 +43,7 @@ struct LockScreenInfoView: View {
     }
 }
 
-/// Holds the SCNView, the top shade and the text block. `attach` builds everything,
+/// Holds the SCNView, the clock and the text block. `attach` builds everything,
 /// `detach` releases the scene and the SwiftUI views, so nothing renders while unlocked.
 final class LockScreenContentView: NSView {
     private let env = AppEnvironment.shared
@@ -58,19 +58,12 @@ final class LockScreenContentView: NSView {
     private var otherHoles: [CGRect] = []
     private(set) var framesPerSecond = 30
 
-    private let shade = NSView()
-    private let shadeGradient = CAGradientLayer()
+    private let clock = LockScreenClockView()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
-
-        shade.wantsLayer = true
-        shadeGradient.colors = [NSColor.black.withAlphaComponent(0.55).cgColor, NSColor.clear.cgColor]
-        shadeGradient.startPoint = CGPoint(x: 0.5, y: 1)
-        shadeGradient.endPoint = CGPoint(x: 0.5, y: 0)
-        shade.layer?.addSublayer(shadeGradient)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -106,8 +99,9 @@ final class LockScreenContentView: NSView {
         host.sceneBridgingOptions = []
         info = host
         addSubview(view)
-        addSubview(shade)
+        addSubview(clock)
         addSubview(host)
+        clock.start()
         needsLayout = true
         handleChange()
     }
@@ -117,6 +111,7 @@ final class LockScreenContentView: NSView {
         cancellables.removeAll()
         progressTimer?.invalidate()
         progressTimer = nil
+        clock.stop()
         if let scnView {
             scnView.isPlaying = false
             scnView.rendersContinuously = false
@@ -128,7 +123,7 @@ final class LockScreenContentView: NSView {
         info = nil
         spinScene = nil
         presentedKind = nil
-        shade.removeFromSuperview()
+        clock.removeFromSuperview()
         layer?.mask = nil
         maskState = nil
     }
@@ -145,9 +140,8 @@ final class LockScreenContentView: NSView {
         super.layout()
         guard let scnView else { return }
         scnView.frame = bounds
-        let shadeHeight = bounds.height * LockScreenGeometry.topShadeFraction
-        shade.frame = CGRect(x: 0, y: bounds.height - shadeHeight, width: bounds.width, height: shadeHeight)
-        shadeGradient.frame = shade.bounds
+        clock.frame = bounds
+        clock.needsDisplay = true
         info?.frame = CGRect(x: 24, y: 24, width: min(420, max(0, bounds.width - 48)), height: 130)
         applyMask()
         if scnView.bounds.width > 0, scnView.bounds.height > 0 {
@@ -172,24 +166,18 @@ final class LockScreenContentView: NSView {
     // MARK: Updates
 
     private func currentInput() -> SceneInput {
-        let settings = env.settings, store = env.store
-        return SceneInput.make(
-            snapshot: store.snapshot, artwork: store.artwork, recents: store.recents,
-            framing: settings.scene.supportsFraming ? settings.framing : .mid,
-            transparent: false, hideArtWhenPaused: settings.hideArtWhenPaused)
+        LockScreenSceneBuilder.input(settings: env.settings, store: env.store)
     }
 
     private func handleChange() {
         guard let scnView else { return }
         let kind = env.settings.scene
         if presentedKind != kind || spinScene == nil {
-            let made = SceneRegistry.make(kind)
+            // The same builder as the wallpaper still behind the holes (spec §9.7).
+            let aspect = scnView.bounds.height > 0 ? scnView.bounds.width / scnView.bounds.height : nil
+            let made = LockScreenSceneBuilder.make(kind: kind, aspect: aspect, input: currentInput())
             spinScene = made
             presentedKind = kind
-            if scnView.bounds.width > 0, scnView.bounds.height > 0 {
-                made.viewportDidChange(aspect: scnView.bounds.width / scnView.bounds.height)
-            }
-            made.apply(currentInput(), animated: false)
             scnView.scene = made.scene
             scnView.pointOfView = made.pointOfView
         } else {
@@ -289,7 +277,7 @@ final class LockScreenOverlay {
         window.ignoresMouseEvents = true
         window.hidesOnDeactivate = false
         window.becomesKeyOnlyIfNeeded = true
-        window.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))
+        window.level = NSWindow.Level(rawValue: LockScreenDebug.windowLevel())
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         window.canBecomeVisibleWithoutLogin = true
         window.animationBehavior = .none

@@ -282,9 +282,9 @@ final class LockScreenTests: XCTestCase {
     func testMaskRectIsBottomCentre() {
         let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let rect = LockScreenGeometry.maskRect(in: screen)
-        XCTAssertEqual(rect.size, CGSize(width: 360, height: 260))
+        XCTAssertEqual(rect.size, LockScreenGeometry.maskSize)
         XCTAssertEqual(rect.midX, 960, accuracy: 0.001)
-        XCTAssertEqual(rect.minY, 40, accuracy: 0.001)
+        XCTAssertEqual(rect.minY, LockScreenGeometry.maskBottomInset, accuracy: 0.001)
         XCTAssertTrue(screen.contains(rect))
     }
 
@@ -318,5 +318,140 @@ final class LockScreenTests: XCTestCase {
         XCTAssertGreaterThan(alpha(x: 5, yFromBottom: 140), 247)
         XCTAssertGreaterThan(alpha(x: Int(password.midX / 4), yFromBottom: 140), 247)
         XCTAssertGreaterThan(alpha(x: 200, yFromBottom: 100), 247)
+    }
+
+    // MARK: Clock
+
+    func testClockLayoutSitsAtTopCentre() {
+        let layout = LockScreenClockLayout.make(in: CGSize(width: 1600, height: 1000))
+        XCTAssertEqual(layout.centerX, 800, accuracy: 0.001)
+        XCTAssertEqual(layout.dateFontSize, 22)
+        XCTAssertEqual(layout.timeFontSize, 105, accuracy: 0.001)
+        // Date baseline 9 % below the top, so 910 up from the bottom.
+        XCTAssertEqual(layout.dateBaselineY, 910, accuracy: 0.001)
+        // The time sits below the date: 90 + 16 + 0.72 * 105 below the top.
+        XCTAssertEqual(layout.timeBaselineY, 1000 - (90 + 16 + 75.6), accuracy: 0.001)
+        XCTAssertLessThan(layout.timeBaselineY, layout.dateBaselineY)
+        XCTAssertGreaterThan(layout.timeBaselineY, 1000 / 2)
+    }
+
+    func testClockLayoutScalesWithHeight() {
+        let small = LockScreenClockLayout.make(in: CGSize(width: 800, height: 500))
+        let big = LockScreenClockLayout.make(in: CGSize(width: 1600, height: 1000))
+        XCTAssertEqual(big.timeFontSize, small.timeFontSize * 2, accuracy: 0.001)
+        XCTAssertEqual(1000 - big.dateBaselineY, 2 * (500 - small.dateBaselineY), accuracy: 0.001)
+    }
+
+    func testClockTextFollowsLocaleHourStyle() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        // Thursday, 10 December 2026, 15:07 UTC.
+        let date = Date(timeIntervalSince1970: 1_796_915_220)
+        let us = Locale(identifier: "en_US")
+        XCTAssertEqual(LockScreenClock.dateText(for: date, locale: us, timeZone: zone), "Thursday, December 10")
+        XCTAssertEqual(LockScreenClock.timeText(for: date, locale: us, timeZone: zone), "3:07")
+        let gb = Locale(identifier: "en_GB")
+        XCTAssertEqual(LockScreenClock.timeText(for: date, locale: gb, timeZone: zone), "15:07")
+    }
+
+    func testNextMinuteDelayLandsJustPastTheBoundary() {
+        let slack = LockScreenClock.boundarySlack
+        // 12:00:00 exactly: a full minute away.
+        XCTAssertEqual(LockScreenClock.delayToNextMinute(from: Date(timeIntervalSince1970: 1_799_999_940)), 60 + slack, accuracy: 0.0001)
+        // 20 s into the minute.
+        XCTAssertEqual(LockScreenClock.delayToNextMinute(from: Date(timeIntervalSince1970: 1_799_999_940 + 20)), 40 + slack, accuracy: 0.0001)
+        // 59.5 s into the minute.
+        XCTAssertEqual(LockScreenClock.delayToNextMinute(from: Date(timeIntervalSince1970: 1_799_999_940 + 59.5)), 0.5 + slack, accuracy: 0.0001)
+        for offset in stride(from: 0.0, to: 120, by: 7.3) {
+            let delay = LockScreenClock.delayToNextMinute(from: Date(timeIntervalSince1970: 1_799_999_940 + offset))
+            XCTAssertGreaterThan(delay, 0)
+            XCTAssertLessThanOrEqual(delay, 60 + slack + 0.0001)
+        }
+    }
+
+    // MARK: Still
+
+    func testStillKeyIsSceneFramingAndSizeOnly() {
+        let size = CGSize(width: 3024, height: 1964)
+        let base = LockScreenStillKey(scene: .listeningRoom, framing: .mid, pixelSize: size)
+        XCTAssertEqual(base, LockScreenStillKey(scene: .listeningRoom, framing: .mid, pixelSize: size))
+        XCTAssertNotEqual(base, LockScreenStillKey(scene: .afterHours, framing: .mid, pixelSize: size))
+        XCTAssertNotEqual(base, LockScreenStillKey(scene: .listeningRoom, framing: .close, pixelSize: size))
+        XCTAssertNotEqual(base, LockScreenStillKey(scene: .listeningRoom, framing: .mid, pixelSize: CGSize(width: 2560, height: 1664)))
+        // The turntable has no framings, so its framing never matters.
+        XCTAssertEqual(
+            LockScreenStillKey(scene: .turntable, framing: .wide, pixelSize: size),
+            LockScreenStillKey(scene: .turntable, framing: .close, pixelSize: size))
+    }
+
+    func testStillInputOnlyDiffersInSpinAndProgress() {
+        let live = SceneInput(isSpinning: true, artwork: nil, recents: [], framing: .close, transparent: false, progress: 0.6)
+        let still = LockScreenSceneBuilder.stillInput(from: live)
+        XCTAssertFalse(still.isSpinning)
+        XCTAssertEqual(still.progress, 0)
+        var same = still
+        same.isSpinning = live.isSpinning
+        same.progress = live.progress
+        XCTAssertEqual(same, live)
+    }
+
+    func testStillFilesAreUniqueAndRotateKeepsNewestTwo() throws {
+        let dir = try tempDirectory()
+        var urls: [URL] = []
+        for i in 0..<4 {
+            let url = LockScreenFiles.newFileURL(in: dir, now: Date(timeIntervalSince1970: 1_000 + Double(i)))
+            try Data([1]).write(to: url)
+            urls.append(url)
+        }
+        XCTAssertEqual(Set(urls).count, 4)
+        try Data([1]).write(to: dir.appendingPathComponent("keep.txt"))
+        let removed = LockScreenFiles.rotate(in: dir)
+        XCTAssertEqual(Set(removed.map(\.lastPathComponent)), Set(urls.prefix(2).map(\.lastPathComponent)))
+        let left = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
+        XCTAssertEqual(left, (urls.suffix(2).map(\.lastPathComponent) + ["keep.txt"]).sorted())
+    }
+
+    func testOnlyPlainImageFilesAreRestorable() throws {
+        let dir = try tempDirectory()
+        let image = dir.appendingPathComponent("a.JPG")
+        try Data([1]).write(to: image)
+        let video = dir.appendingPathComponent("aerial.mov")
+        try Data([1]).write(to: video)
+        XCTAssertTrue(LockScreenWallpaper.isRestorable(image))
+        XCTAssertFalse(LockScreenWallpaper.isRestorable(video))
+        XCTAssertFalse(LockScreenWallpaper.isRestorable(dir))
+        XCTAssertFalse(LockScreenWallpaper.isRestorable(dir.appendingPathComponent("missing.png")))
+        XCTAssertFalse(LockScreenWallpaper.isRestorable(URL(string: "https://example.com/a.png")!))
+    }
+
+    func testStillIsNeverRecordedAsAnOriginal() throws {
+        let folder = try tempDirectory()
+        let store = OriginalWallpaperStore(defaults: defaults(), folder: folder)
+        let ours = LockScreenFiles.newFileURL(in: folder)
+        XCTAssertFalse(store.recordIfForeign(WallpaperRecord(url: ours, scaling: 0, allowClipping: true, fill: nil), screen: "a@1"))
+        XCTAssertTrue(store.screenKeys.isEmpty)
+    }
+
+    // MARK: Debug knobs and holes switch
+
+    func testDebugKnobsDefaultAndOverride() {
+        let d = defaults()
+        XCTAssertEqual(LockScreenDebug.spaceLevel(d), 400)
+        XCTAssertEqual(LockScreenDebug.windowLevel(d, shielding: 2147483628), 2147483628)
+        XCTAssertFalse(LockScreenDebug.foreignHolesEnabled(d))
+        d.set(150, forKey: "debug.lockSpaceLevel")
+        d.set(25, forKey: "debug.lockWindowLevel")
+        d.set(true, forKey: "debug.lockForeignHoles")
+        XCTAssertEqual(LockScreenDebug.spaceLevel(d), 150)
+        XCTAssertEqual(LockScreenDebug.windowLevel(d, shielding: 2147483628), 25)
+        XCTAssertTrue(LockScreenDebug.foreignHolesEnabled(d))
+        // Zero is a real value, not "unset".
+        d.set(0, forKey: "debug.lockSpaceLevel")
+        XCTAssertEqual(LockScreenDebug.spaceLevel(d), 0)
+    }
+
+    func testWindowLogLine() {
+        let window = ForeignWindow(
+            ownerPID: 9, layer: 2147483627, alpha: 1, bounds: CGRect(x: 10, y: 20, width: 350, height: 244), ownerName: "Isle")
+        XCTAssertEqual(window.logDescription, "Isle layer=2147483627 bounds=10,20 350x244")
     }
 }

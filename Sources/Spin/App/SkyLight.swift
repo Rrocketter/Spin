@@ -1,13 +1,10 @@
 // PACKAGE: app-shell. Puts a window on a private WindowServer space that is
-// drawn above the lock screen (spec §9.7).
+// drawn above the lock screen (spec §9.7). The space level is 400 (notification centre at
+// screen lock) unless the hidden `debug.lockSpaceLevel` default says otherwise.
 // Adapted from SkyLightWindow by Lakr Aream, MIT License.
 // Private API: it may break on a future macOS. When a symbol is missing, `shared`
 // is nil and the lock screen overlay stays off.
 import AppKit
-
-enum SkyLightSpaceLevel: Int32 {
-    case notificationCenterAtScreenLock = 400
-}
 
 final class SkyLight {
     static let shared: SkyLight? = SkyLight()
@@ -33,7 +30,7 @@ final class SkyLight {
         connection = unsafeBitCast(main, to: MainConnectionID.self)()
         space = unsafeBitCast(create, to: SpaceCreate.self)(connection, 1, 0)
         _ = unsafeBitCast(setLevel, to: SpaceSetAbsoluteLevel.self)(
-            connection, space, SkyLightSpaceLevel.notificationCenterAtScreenLock.rawValue)
+            connection, space, Int32(truncatingIfNeeded: LockScreenDebug.spaceLevel()))
         _ = unsafeBitCast(show, to: ShowSpaces.self)(connection, [space] as CFArray)
         addWindows = unsafeBitCast(add, to: AddWindows.self)
     }
