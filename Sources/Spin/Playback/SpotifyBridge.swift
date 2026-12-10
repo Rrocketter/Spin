@@ -1,0 +1,326 @@
+// PACKAGE: playback. Spotify polling and control (spec 5). Main thread only.
+import AppKit
+import Foundation
+
+final class SpotifyBridge {
+    // Callbacks into the coordinator.
+    /// Spotify became the source (true) or standalone should play (false). Fires on each change
+    /// and once for the first outcome.
+    var onActiveChanged: ((Bool) -> Void)?
+    /// The current track id changed (nil = no current track).
+    var onTrackChanged: ((Track?) -> Void)?
+
+    private let store: NowPlayingStore
+    private let runner: SpotifyScriptRunning
+    private let isRunning: () -> Bool
+    private let now: () -> Date
+
+    private(set) var isActive = false
+    private var reportedActive: Bool?
+    private var started = false
+
+    private var cachedTrack: Track?
+    private var lastTrackID: String?
+    private var failures = 0
+    private var slowMode = false
+    private var denied = false
+    private var notRunning = true
+    private var fastRecheckUntil = Date.distantPast
+
+    /// All AppleScript work runs here, never on the main thread (when the runner allows it).
+    private let scriptQueue = DispatchQueue(label: "spin.spotify.script", qos: .userInitiated)
+    private var inFlight = false
+
+    private var timer: Timer?
+    private var quickTimers: [Timer] = []
+    private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
+
+    /// Duration in milliseconds of the most recent light polls, for the acceptance check.
+    private(set) var lightPollMilliseconds: [Double] = []
+
+    init(
+        store: NowPlayingStore,
+        runner: SpotifyScriptRunning = SpotifyAppleScriptRunner(),
+        isRunning: @escaping () -> Bool = SpotifyRunning.isRunning,
+        now: @escaping () -> Date = Date.init
+    ) {
+        self.store = store
+        self.runner = runner
+        self.isRunning = isRunning
+        self.now = now
+    }
+
+    // MARK: Lifecycle
+
+    func start() {
+        guard !started else { return }
+        started = true
+        observe()
+        pollNow()
+    }
+
+    func stop() {
+        started = false
+        timer?.invalidate()
+        timer = nil
+        quickTimers.forEach { $0.invalidate() }
+        quickTimers.removeAll()
+        for entry in observers { entry.center.removeObserver(entry.token) }
+        observers.removeAll()
+    }
+
+    private func observe() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let isSpotify: (Notification) -> Bool = { note in
+            (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
+                .bundleIdentifier == SpotifyScript.bundleID
+        }
+        let launch = workspace.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let self, isSpotify(note) else { return }
+            self.fastRecheckUntil = self.now().addingTimeInterval(30)
+            self.pollNow()
+        }
+        let terminate = workspace.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let self, isSpotify(note) else { return }
+            self.pollNow()
+        }
+        observers.append((workspace, launch))
+        observers.append((workspace, terminate))
+
+        let distributed = DistributedNotificationCenter.default()
+        let changed = distributed.addObserver(
+            forName: NSNotification.Name("com.spotify.client.PlaybackStateChanged"), object: nil, queue: .main
+        ) { [weak self] _ in
+            // A trigger only: the poll stays the source of truth (spec 5.4).
+            self?.pollSoon(after: 0.1)
+        }
+        observers.append((distributed, changed))
+    }
+
+    // MARK: Scheduling
+
+    private var interval: TimeInterval {
+        if denied { return 10 }
+        if notRunning { return now() < fastRecheckUntil ? 1 : 5 }
+        return slowMode ? 3 : 1
+    }
+
+    private func scheduleNext() {
+        timer?.invalidate()
+        guard started else { return }
+        let next = Timer(timeInterval: interval, repeats: false) { [weak self] _ in self?.pollNow() }
+        RunLoop.main.add(next, forMode: .common)
+        timer = next
+    }
+
+    func pollSoon(after delay: TimeInterval) {
+        guard started else { return }
+        quickTimers.removeAll { !$0.isValid }
+        let quick = Timer(timeInterval: delay, repeats: false) { [weak self] _ in self?.pollNow() }
+        RunLoop.main.add(quick, forMode: .common)
+        quickTimers.append(quick)
+    }
+
+    // MARK: Polling
+
+    /// Runs a script off the main thread when the runner allows it; `completion` runs on main.
+    private func execute(
+        _ script: SpotifyScript,
+        completion: @escaping (Result<NSAppleEventDescriptor, SpotifyScriptError>) -> Void
+    ) {
+        if runner.runsOffMain {
+            let runner = runner
+            scriptQueue.async {
+                let result = runner.run(script)
+                DispatchQueue.main.async { completion(result) }
+            }
+        } else {
+            completion(runner.run(script))
+        }
+    }
+
+    /// One poll tick. Always reschedules the regular timer. Polls never overlap.
+    func pollNow() {
+        guard isRunning() else {
+            notRunning = true
+            resetErrorState()
+            setActive(false)
+            scheduleNext()
+            return
+        }
+        notRunning = false
+        guard !inFlight else {
+            scheduleNext()
+            return
+        }
+        inFlight = true
+        poll()
+    }
+
+    private func finishPoll() {
+        inFlight = false
+        scheduleNext()
+    }
+
+    private func poll() {
+        // The first poll and any poll without a known track read everything.
+        let needsFull = lastTrackID == nil
+        let kind: SpotifyScript = needsFull ? .full : .light
+        let started = DispatchTime.now()
+        execute(kind) { [weak self] result in
+            guard let self else { return }
+            guard self.started else {
+                self.inFlight = false
+                return
+            }
+            let sampledAt = self.now()
+            if kind == .light { self.recordLightPoll(since: started) }
+            switch result {
+            case .failure(let error):
+                self.handle(error)
+                self.finishPoll()
+            case .success(let descriptor):
+                self.process(descriptor, kind: kind, sampledAt: sampledAt)
+            }
+        }
+    }
+
+    private func process(_ descriptor: NSAppleEventDescriptor, kind: SpotifyScript, sampledAt: Date) {
+        guard let reading = SpotifyParser.parse(descriptor) else {
+            handle(SpotifyScriptError(code: -2, message: "unreadable result"))
+            finishPoll()
+            return
+        }
+        if kind == .light, !reading.trackID.isEmpty, reading.trackID != cachedTrack?.id {
+            // Track changed: one full read (spec 5.2).
+            execute(.full) { [weak self] result in
+                guard let self else { return }
+                guard self.started else {
+                    self.inFlight = false
+                    return
+                }
+                switch result {
+                case .failure(let error):
+                    self.handle(error)
+                case .success(let full):
+                    if let fullReading = SpotifyParser.parse(full) {
+                        self.succeed(reading: fullReading, track: fullReading.track, sampledAt: self.now())
+                    } else {
+                        self.handle(SpotifyScriptError(code: -2, message: "unreadable result"))
+                    }
+                }
+                self.finishPoll()
+            }
+            return
+        }
+        let track = kind == .light && !reading.trackID.isEmpty ? cachedTrack : reading.track
+        succeed(reading: reading, track: track, sampledAt: sampledAt)
+        finishPoll()
+    }
+
+    private func succeed(reading: SpotifyReading, track: Track?, sampledAt: Date) {
+        resetErrorState()
+        setActive(true)
+        let changed = lastTrackID != reading.trackID
+        lastTrackID = reading.trackID
+        cachedTrack = track
+        let snapshot = SpotifyParser.snapshot(from: reading, track: track, sampledAt: sampledAt)
+        // An unchanged reading keeps the old snapshot, so a steady poll causes no UI churn.
+        if changed || !Self.isSteady(snapshot, comparedTo: store.snapshot) {
+            store.update(snapshot)
+        }
+        if changed { onTrackChanged?(track) }
+    }
+
+    /// True when `new` matches what `old` already predicts for this moment.
+    private static func isSteady(_ new: PlaybackSnapshot, comparedTo old: PlaybackSnapshot) -> Bool {
+        guard old.source == new.source, old.status == new.status, old.track?.id == new.track?.id,
+            old.track == new.track
+        else { return false }
+        let predicted = old.position(at: new.sampledAt)
+        return abs(predicted - new.position) < 0.3
+    }
+
+    private func resetErrorState() {
+        failures = 0
+        slowMode = false
+        if denied {
+            denied = false
+            store.setPermissionDenied(false)
+        }
+    }
+
+    private func handle(_ error: SpotifyScriptError) {
+        switch error.code {
+        case SpotifyScriptError.notPermitted:
+            denied = true
+            store.setPermissionDenied(true)
+            forgetTrack()
+            setActive(false)
+        case let code where SpotifyScriptError.notRunningCodes.contains(code):
+            notRunning = true
+            forgetTrack()
+            setActive(false)
+        case SpotifyScriptError.timeout:
+            // Keep the last snapshot and back off (spec 5.6).
+            slowMode = true
+            if reportedActive == nil { setActive(false) }
+        default:
+            failures += 1
+            if failures >= 5 { slowMode = true }
+            if reportedActive == nil { setActive(false) }
+        }
+    }
+
+    private func forgetTrack() {
+        lastTrackID = nil
+        cachedTrack = nil
+    }
+
+    private func setActive(_ value: Bool) {
+        isActive = value
+        guard reportedActive != value else { return }
+        reportedActive = value
+        if !value { forgetTrack() }
+        onActiveChanged?(value)
+    }
+
+    private func recordLightPoll(since start: DispatchTime) {
+        let ms = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000
+        lightPollMilliseconds.append(ms)
+        if lightPollMilliseconds.count > 120 { lightPollMilliseconds.removeFirst() }
+        #if DEBUG
+        if ms > 100 { print("[Spin] Spotify light poll took \(Int(ms)) ms") }
+        #endif
+    }
+
+    var medianLightPollMilliseconds: Double? {
+        guard !lightPollMilliseconds.isEmpty else { return nil }
+        let sorted = lightPollMilliseconds.sorted()
+        return sorted[sorted.count / 2]
+    }
+
+    // MARK: Controls
+
+    /// Sends a transport command. Returns false when Spotify is not the source or not running.
+    @discardableResult
+    func send(_ command: PlaybackCommand) -> Bool {
+        guard isActive, isRunning() else { return false }
+        let script: SpotifyScript
+        switch command {
+        case .playPause: script = .playPause
+        case .next: script = .next
+        case .previous: script = .previous
+        }
+        execute(script) { [weak self] result in
+            if case .failure(let error) = result { self?.handle(error) }
+        }
+        pollSoon(after: 0.15)
+        pollSoon(after: 0.6)
+        return true
+    }
+}

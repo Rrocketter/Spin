@@ -1,5 +1,4 @@
-// PACKAGE: playback. STUB: keep every signature, replace the bodies.
-// TODO(playback): Spotify bridge, standalone player, artwork loader (spec §5, §6, §7).
+// PACKAGE: playback. Feeds NowPlayingStore from Spotify or the standalone player.
 import Foundation
 
 /// Feeds `NowPlayingStore` from Spotify when it is running and from the
@@ -7,24 +6,72 @@ import Foundation
 /// Main thread only. Created and started by `AppEnvironment.start()`.
 final class PlaybackCoordinator: PlaybackCommandHandler {
     private let store: NowPlayingStore
+    private let loader: ArtworkLoader
+    private let artwork: ArtworkController
+    private let recents: PlaybackRecentsStore
+    private let bridge: SpotifyBridge
+    private let player: StandalonePlayer
+    private var started = false
 
-    init(store: NowPlayingStore) {
+    convenience init(store: NowPlayingStore) {
+        self.init(store: store, runner: SpotifyAppleScriptRunner(), isRunning: SpotifyRunning.isRunning)
+    }
+
+    /// Dependencies are injectable so tests can run without Spotify.
+    init(
+        store: NowPlayingStore,
+        runner: SpotifyScriptRunning,
+        isRunning: @escaping () -> Bool,
+        artworkDirectory: URL = ArtworkLoader.defaultDirectory,
+        defaults: UserDefaults = .standard,
+        now: @escaping () -> Date = Date.init
+    ) {
         self.store = store
+        loader = ArtworkLoader(directory: artworkDirectory)
+        artwork = ArtworkController(store: store, loader: loader)
+        recents = PlaybackRecentsStore(store: store, loader: loader, defaults: defaults)
+        bridge = SpotifyBridge(store: store, runner: runner, isRunning: isRunning, now: now)
+        player = StandalonePlayer(
+            now: now,
+            publish: { [weak store] in store?.update($0) },
+            showRecord: { [weak store] in store?.showArtwork(BuiltInArtwork.coverItem($0)) })
+
+        bridge.onActiveChanged = { [weak self] active in
+            guard let self else { return }
+            if active {
+                self.player.freeze()
+            } else {
+                self.artwork.cancel()
+                self.player.resume()
+            }
+        }
+        bridge.onTrackChanged = { [weak self] track in self?.artwork.show(for: track) }
     }
 
     /// Begin tracking. Idempotent.
     func start() {
-        // Stub: a fixed built-in record so the skeleton shows something.
-        store.setRecents((1...3).map(BuiltInArtwork.coverItem))
-        store.showArtwork(BuiltInArtwork.coverItem(0))
-        store.update(
-            PlaybackSnapshot(
-                source: .standalone, status: .playing, track: BuiltInArtwork.track(0), position: 0,
-                sampledAt: Date()))
+        guard !started else { return }
+        started = true
+        loader.prune()
+        recents.restoreAndObserve()
+        // The first outcome of the bridge decides who owns the store.
+        bridge.start()
     }
 
     /// Stop timers and observers.
-    func stop() {}
+    func stop() {
+        guard started else { return }
+        started = false
+        bridge.stop()
+        player.freeze()
+        recents.stop()
+    }
 
-    func perform(_ command: PlaybackCommand) {}
+    func perform(_ command: PlaybackCommand) {
+        if bridge.isActive {
+            if !bridge.send(command) { bridge.pollNow() }
+        } else {
+            player.perform(command)
+        }
+    }
 }

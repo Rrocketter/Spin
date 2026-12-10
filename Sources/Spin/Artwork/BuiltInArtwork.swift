@@ -1,5 +1,4 @@
-// PACKAGE: bundle-art. STUB: keep every signature, replace the bodies.
-// TODO(bundle-art): original procedural cover designs and record names (spec §7.2).
+// PACKAGE: bundle-art. Built-in records for standalone mode (spec §7.2).
 import AppKit
 import CoreGraphics
 
@@ -12,37 +11,41 @@ enum BuiltInArtwork {
 
     private static var cache: [Int: CGImage] = [:]
 
+    /// Invented metadata, one entry per cover. Durations are in seconds.
+    private static let records: [(title: String, artist: String, album: String, duration: TimeInterval)] = [
+        ("Third Ring", "Mara Venn", "Orbit Lines", 187),
+        ("Low Cloud Over Water", "Pale Harbor", "Slow Weather", 214),
+        ("Slack Water", "Oskar Lind", "Tidework", 168),
+        ("Interference", "Ivy Kestrel", "Contour", 243),
+        ("Misprint", "Juniper & the Lamps", "Paper Moons", 201),
+        ("Last Light on the Ridge", "Dune Atlas", "The Long Valley", 232),
+    ]
+
+    private static func slot(_ index: Int) -> Int { ((index % count) + count) % count }
+
     /// Square 1024 px cover. `index` wraps, so any integer is valid. Cached.
     static func cover(_ index: Int) -> CGImage {
-        let slot = ((index % count) + count) % count
+        let slot = slot(index)
         if let cached = cache[slot] { return cached }
-        let hue = CGFloat(slot) / CGFloat(count)
-        let image = TextureKit.draw(width: 1024, height: 1024) { context in
-            let top = NSColor(calibratedHue: hue, saturation: 0.55, brightness: 0.85, alpha: 1).cgColor
-            let bottom = NSColor(calibratedHue: hue + 0.08, saturation: 0.7, brightness: 0.35, alpha: 1).cgColor
-            let gradient = CGGradient(
-                colorsSpace: TextureKit.sRGB, colors: [bottom, top] as CFArray, locations: [0, 1])!
-            context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 1024, y: 1024), options: [])
-            context.setFillColor(NSColor.white.withAlphaComponent(0.85).cgColor)
-            context.fillEllipse(in: CGRect(x: 312, y: 312, width: 400, height: 400))
-        }
+        let image = BuiltInCoverDesigns.render(slot: slot)
         cache[slot] = image
         return image
     }
 
     /// `Cover` wrapper with id "builtin:<slot>".
     static func coverItem(_ index: Int) -> Cover {
-        let slot = ((index % count) + count) % count
+        let slot = slot(index)
         return Cover(id: "builtin:\(slot)", image: cover(slot))
     }
 
     /// Track metadata for a built-in record: id "builtin:<slot>", no artwork URL,
     /// a duration between 150 and 260 seconds.
     static func track(_ index: Int) -> Track {
-        let slot = ((index % count) + count) % count
+        let slot = slot(index)
+        let record = records[slot]
         return Track(
-            id: "builtin:\(slot)", title: "Side \(slot + 1)", artist: "Spin", album: "Built-in Records",
-            duration: 180 + Double(slot) * 12, artworkURL: nil)
+            id: "builtin:\(slot)", title: record.title, artist: record.artist, album: record.album,
+            duration: record.duration, artworkURL: nil)
     }
 
     /// Deterministic built-in cover for a real track that has no usable art.
