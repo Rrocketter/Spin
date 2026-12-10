@@ -1,6 +1,8 @@
 // CORE (owned by the architect). Packages add their own files under
 // Tests/SpinTests/<PackageName>/ and leave this one alone.
+import AppKit
 import CoreGraphics
+import SceneKit
 import XCTest
 
 @testable import Spin
@@ -90,6 +92,58 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(RenderPolicy.isPaused(scene: .turntable, lowPower: true))
         XCTAssertFalse(RenderPolicy.isPaused(scene: .listeningRoom, lowPower: false))
         XCTAssertEqual(RigMetrics.platterRadiansPerSecond, 3.4907, accuracy: 0.0001)
+    }
+
+    func testFieldsStayInRangeAndTile() {
+        for field in [
+            Field.noise(size: 64, cellsX: 3, cellsY: 5, octaves: 4, seed: 7),
+            Field.wood(size: 64, bands: 5, seed: 7),
+        ] {
+            XCTAssertEqual(field.values.count, 64 * 64)
+            XCTAssertGreaterThanOrEqual(field.values.min()!, 0)
+            XCTAssertLessThanOrEqual(field.values.max()!, 1)
+            XCTAssertGreaterThan(field.values.max()! - field.values.min()!, 0.2)
+            XCTAssertEqual(field[64, 3], field[0, 3])
+            XCTAssertEqual(field[-1, 70], field[63, 6])
+        }
+        let first = Field.noise(size: 32, cellsX: 4, cellsY: 4, seed: 1)
+        XCTAssertEqual(first.values, Field.noise(size: 32, cellsX: 4, cellsY: 4, seed: 1).values)
+        XCTAssertNotEqual(first.values, Field.noise(size: 32, cellsX: 4, cellsY: 4, seed: 2).values)
+    }
+
+    private func pixel(_ image: CGImage, x: Int, y: Int) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(
+            data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: image.colorSpace ?? TextureKit.sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.draw(image, in: CGRect(x: -x, y: y - image.height + 1, width: image.width, height: image.height))
+        return bytes
+    }
+
+    func testTextureKitMaps() {
+        let flat = Field(width: 16, height: 16, fill: 0.5)
+        let normal = TextureKit.normalMap(flat)
+        XCTAssertEqual(normal.width, 16)
+        XCTAssertEqual(Array(pixel(normal, x: 8, y: 8).prefix(3)), [127, 127, 255])
+
+        let gray = TextureKit.grayscale(flat, low: 0.2, high: 0.6)
+        XCTAssertEqual(Int(pixel(gray, x: 3, y: 3)[0]), 102, accuracy: 1)
+
+        let ramp = TextureKit.colorRamp(
+            Field(width: 8, height: 8, fill: 1), stops: [(0, .black), (1, NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))])
+        XCTAssertEqual(Array(pixel(ramp, x: 2, y: 2).prefix(3)), [255, 0, 0])
+
+        let environment = TextureKit.environment(
+            width: 256, zenith: .blue, horizon: .gray, ground: .black,
+            lights: [EnvironmentLight(azimuth: 170, elevation: 10, width: 60, height: 40, color: .white)])
+        XCTAssertEqual(environment.width, 256)
+        XCTAssertEqual(environment.height, 128)
+
+        let material = PBR.material(
+            "test", albedo: ramp, roughness: gray, metalness: 1.0, normal: normal, tiling: (2, 3))
+        XCTAssertEqual(material.lightingModel, .physicallyBased)
+        XCTAssertEqual(material.metalness.contents as? NSNumber, 1)
+        XCTAssertEqual(material.diffuse.wrapS, .repeat)
     }
 
     func testBuiltInFallbackIndexIsStable() {

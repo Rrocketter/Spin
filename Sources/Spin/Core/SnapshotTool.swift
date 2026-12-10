@@ -15,8 +15,17 @@
 //   --size <WxH>                   default 1440x900
 //   --out <path>                   default ./snapshots/<scene>-<framing>.png
 //
-// It uses built-in artwork and `apply(_:animated: false)`, so a scene must
-// reach its final pose without running actions.
+// Motion check (optional):
+//   --time <seconds>               start from a "before" state, apply the
+//                                  requested state with animated: true, advance
+//                                  the scene clock by this long, save that frame
+//   --from-paused | --from-playing play state of the "before" state
+//   --from-framing <wide|mid|close> framing of the "before" state
+//
+// Without --time it uses `apply(_:animated: false)`, so a scene must reach its
+// final pose without running actions. With --time only SCNAction-driven motion
+// advances (verified); implicit SCNTransaction animations do not follow the
+// renderer's clock, so scenes must move things with SCNAction.
 import AppKit
 import Metal
 import SceneKit
@@ -63,13 +72,35 @@ enum SnapshotTool {
         let spinScene = SceneRegistry.make(kind)
         let buildTime = Date().timeIntervalSince(started)
         spinScene.viewportDidChange(aspect: size.width / size.height)
-        spinScene.apply(input, animated: false)
 
         let renderer = SCNRenderer(device: device, options: nil)
         renderer.scene = spinScene.scene
         renderer.pointOfView = spinScene.pointOfView
         renderer.autoenablesDefaultLighting = false
-        let image = renderer.snapshot(atTime: 0, with: size, antialiasingMode: .multisampling4X)
+
+        var finalTime: TimeInterval = 0
+        if let duration = value("--time").flatMap(Double.init), duration > 0 {
+            var before = input
+            if arguments.contains("--from-paused") { before.isSpinning = false }
+            if arguments.contains("--from-playing") { before.isSpinning = true }
+            if kind.supportsFraming, let framing = value("--from-framing").flatMap(Framing.init(rawValue:)) {
+                before.framing = framing
+            }
+            spinScene.apply(before, animated: false)
+            let small = CGSize(width: 64, height: 64)
+            _ = renderer.snapshot(atTime: 0, with: small, antialiasingMode: .none)
+            spinScene.apply(input, animated: true)
+            let step = 1.0 / 30.0
+            var clock = step
+            while clock < duration {
+                _ = renderer.snapshot(atTime: clock, with: small, antialiasingMode: .none)
+                clock += step
+            }
+            finalTime = duration
+        } else {
+            spinScene.apply(input, animated: false)
+        }
+        let image = renderer.snapshot(atTime: finalTime, with: size, antialiasingMode: .multisampling4X)
 
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
             let png = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:])

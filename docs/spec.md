@@ -186,6 +186,23 @@ built-in covers, calls `apply(input, animated: false)` and renders one frame at 
 MSAA. It also prints how long the scene took to build. Use a release build
 (`swift run -c release Spin ...`) when judging build time.
 
+Motion can be checked too:
+
+```
+    [--time seconds] [--from-paused | --from-playing] [--from-framing wide|mid|close]
+```
+
+With `--time T` the tool first applies a "before" state without animation (the
+requested state, changed by the `--from-...` flags), then applies the requested state
+with `animated: true`, advances the scene clock by T seconds in 1/30 s steps, and
+saves that frame. `--paused --from-playing --time 0.8` shows the tonearm on its way
+back; `--framing close --from-framing wide --time 0.4` shows the camera mid-move; a
+large T must give the same picture as the unanimated snapshot.
+
+This was tested: `SCNAction` motion follows the renderer's clock exactly, and implicit
+`SCNTransaction` animation does not move at all under it. That is the reason for the
+rule in §8.1 that all motion uses `SCNAction`.
+
 ### 4.6 Tests
 
 `Tests/SpinTests/CoreTests.swift` covers the Core rules. A package may add test files
@@ -207,10 +224,18 @@ Apple event:
 !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty
 ```
 
+Treat Spotify as running only when that application also reports
+`isFinishedLaunching == true` and `isTerminated == false`. A Spotify that is still
+starting or already quitting answers slowly or not at all, and a script that waits on
+it blocks the main thread.
+
 Also observe `NSWorkspace.didLaunchApplicationNotification` and
 `didTerminateApplicationNotification` (on `NSWorkspace.shared.notificationCenter`) to
 switch source at once, with a 5 s safety re-check. Scripts address the app with
 `tell application id "com.spotify.client"`.
+
+Put the running check behind a small injectable closure or protocol so the
+not-running path can be tested without quitting the real Spotify.
 
 ### 5.2 Polling
 
@@ -297,7 +322,8 @@ Spotify, poll at 0.15 s and again at 0.6 s.
 |-----------|-----------|
 | Error -1743 (not permitted) | `store.setPermissionDenied(true)`, fall back to the standalone source, retry a light poll every 10 s. Clear the flag on the first success. |
 | Error -600 or -609, or the running check fails | Treat as not running: switch to standalone. |
-| Error -1712 (timeout) or anything else | Keep the last snapshot, skip this tick. After five failures in a row, poll every 3 s until one succeeds. |
+| Error -1712 (timeout) | Keep the last snapshot. Back off at once: poll every 3 s until one poll succeeds, so a hung Spotify costs at most one 1 s stall every 3 s. |
+| Any other error | Keep the last snapshot and skip this tick. After five failures in a row, poll every 3 s until one succeeds. |
 | Spotify running, no current track | `source: .spotify`, `status: .stopped`, `track: nil`. The scene shows a built-in cover and a still record. |
 
 ## 6. Artwork
@@ -390,7 +416,13 @@ the exact contract). The class names `TurntableScene`, `ListeningRoomScene` and
 - **Lighting environment.** Each scene must set `scene.lightingEnvironment.contents`
   to a procedural map from `TextureKit.environment` (or its own equivalent) and tune
   `lightingEnvironment.intensity`. Without it, metal and vinyl render flat and black.
-  The scene, not the rig, owns all lights and the environment.
+  The scene, not the rig, owns all lights and the environment. Light cards are placed
+  by azimuth and elevation; the convention was checked by render: azimuth 0 is +Z
+  (the viewer's side, so the card reflects in the front of objects), 90 is +X, 180 is
+  -Z, -90 is -X.
+- **Motion.** Everything that moves (platter, tonearm, camera, fades) is driven by
+  `SCNAction`. Do not use implicit `SCNTransaction` animation: it does not follow the
+  snapshot tool's clock (§4.5) and cannot be checked.
 - **Shadows.** At most two shadow-casting lights. Soft shadows (`shadowRadius`,
   `shadowSampleCount` 8 to 16), shadow maps up to 2048 px (4096 for one sun light).
 - **Camera.** One camera node, exposed as `pointOfView`. `wantsHDR = true` with fixed
@@ -419,6 +451,12 @@ today.
 Rig space: origin on the supporting surface under the centre of the plinth; the front
 of the turntable faces +Z. The whole rig fits in a box 1.40 m wide (X from -0.70 to
 +0.70), 0.46 m deep and 0.42 m high. It carries no lights and no camera.
+
+Every scene creates its own `TurntableRig`, and the app may hold all three scenes at
+once. Generated textures and heavy geometry must therefore be built once and kept in
+static caches, so a second and third rig cost almost nothing. A rig's `init()` should
+take under 0.25 s in a release build the first time and under 0.03 s after that;
+otherwise the rooms cannot meet their own 0.7 s budget.
 
 **Turntable.**
 
@@ -638,6 +676,19 @@ Update loop, the app shell's most important job:
    - Otherwise: `scene.isPaused = false`, `view.isPlaying = true`,
      `view.preferredFramesPerSecond = RenderPolicy.preferredFramesPerSecond(lowPower:)`.
 
+Two things in §9 are verified only off screen or not at all on this OS version, and
+the app shell must check them on screen and fall back if they fail:
+
+- **Alpha.** The snapshot tool proves the scene keeps alpha in an offscreen render.
+  Whether the live `SCNView` composites it over the wallpaper is for the app shell to
+  confirm. If it does not, make the view layer-backed with a non-opaque layer and
+  a clear `backgroundColor`, and check `isOpaque` on the window, the view and its
+  layer.
+- **Window levels.** If the level below the desktop icons hides the window entirely,
+  or the level above them does not receive clicks, use `CGWindowLevelForKey(.desktopWindow) + 1`
+  for the wallpaper and the normal level for the pinned transparent window, and say
+  so in the final report.
+
 ## 10. Menu bar
 
 Owner: app-shell. A `MenuBarExtra` in menu style with an SF Symbol icon.
@@ -754,17 +805,34 @@ Launch at login is read from the system, not stored.
 
 Ownership is by path. A package edits only its own paths, adds new files only inside
 them, never edits Core, and never changes a stub's type names or signatures. If a
-build fails in someone else's file, report it instead of fixing it.
+build fails in someone else's file, report it instead of fixing it. A change that
+seems to be needed in Core is written up in the package's final report, not made.
 
-| Package | Owns | Implements | Read |
-|---------|------|------------|------|
-| playback | `Sources/Spin/Playback/**`, `Tests/SpinTests/Playback/**` | `PlaybackCoordinator` (Spotify bridge, standalone player, artwork loader, recents) | §3, §5, §6, §7.1 |
-| turntable | `Sources/Spin/Turntable/**`, `Tests/SpinTests/Turntable/**` | `TurntableRig`, `TurntableScene` | §3, §4.5, §8.1, §8.2, §8.3 |
-| listening-room | `Sources/Spin/Scenes/ListeningRoom/**`, `Tests/SpinTests/ListeningRoom/**` | `ListeningRoomScene` | §3, §4.5, §8.1, §8.2 (layout only), §8.4 |
-| after-hours | `Sources/Spin/Scenes/AfterHours/**`, `Tests/SpinTests/AfterHours/**` | `AfterHoursScene` | §3, §4.5, §8.1, §8.2 (layout only), §8.5 |
-| overlay | `Sources/Spin/Overlay/**`, `Tests/SpinTests/Overlay/**` | `NowPlayingOverlay` | §3, §9.2, §9.4, §11, §12 |
-| app-shell | `Sources/Spin/App/**`, `Tests/SpinTests/App/**` | `SpinApp`, window, scene host, menu, launch at login | §3, §9, §10, §11, §13 |
-| bundle-art | `scripts/**`, `Sources/Spin/Artwork/**`, `Tests/SpinTests/Artwork/**`, `README.md` | `scripts/bundle.sh`, `scripts/make-icon.swift`, `BuiltInArtwork` | §4.3, §4.4, §7.2 |
+All packages compile into one module, so three naming rules prevent collisions when
+the work is merged:
+
+1. **File names are unique across the whole target.** SwiftPM refuses two files with
+   the same base name even in different folders (checked: "multiple producers"). Every
+   new file starts with its package's prefix from the table below, for example
+   `ListeningRoomMaterials.swift`, never `Materials.swift`.
+2. **Top-level names carry the same prefix** or are nested inside one of the package's
+   own types. No bare `Palette`, `Constants`, `deg(_:)` at file scope.
+3. **Extensions on system or Core types are `private` or `fileprivate`.** Two packages
+   adding `extension SCNNode { func addChild... }` would collide otherwise. Test
+   classes follow rule 2 as well.
+
+Other packages' files are stubs until the merge. Rely on their signatures and on what
+this document says they will do, not on what the stub happens to do today.
+
+| Package | Prefix | Owns | Implements | Read |
+|---------|--------|------|------------|------|
+| playback | `Playback`, `Spotify`, `Standalone`, `Artwork` | `Sources/Spin/Playback/**`, `Tests/SpinTests/Playback/**` | `PlaybackCoordinator` (Spotify bridge, standalone player, artwork loader, recents) | §3, §5, §6, §7.1 |
+| turntable | `Turntable` | `Sources/Spin/Turntable/**`, `Tests/SpinTests/Turntable/**` | `TurntableRig`, `TurntableScene` | §3, §4.5, §8.1, §8.2, §8.3 |
+| listening-room | `ListeningRoom` | `Sources/Spin/Scenes/ListeningRoom/**`, `Tests/SpinTests/ListeningRoom/**` | `ListeningRoomScene` | §3, §4.5, §8.1, §8.2 (layout only), §8.4 |
+| after-hours | `AfterHours` | `Sources/Spin/Scenes/AfterHours/**`, `Tests/SpinTests/AfterHours/**` | `AfterHoursScene` | §3, §4.5, §8.1, §8.2 (layout only), §8.5 |
+| overlay | `Overlay`, `NowPlaying` | `Sources/Spin/Overlay/**`, `Tests/SpinTests/Overlay/**` | `NowPlayingOverlay` | §3, §9.2, §9.4, §11, §12 |
+| app-shell | `Spin`, `App` | `Sources/Spin/App/**`, `Tests/SpinTests/App/**` | `SpinApp`, window, scene host, menu, launch at login | §3, §9, §10, §11, §13 |
+| bundle-art | `BuiltIn` | `scripts/**`, `Sources/Spin/Artwork/**`, `Tests/SpinTests/Artwork/**`, `README.md` | `scripts/bundle.sh`, `scripts/make-icon.swift`, `BuiltInArtwork` | §4.3, §4.4, §7.2 |
 
 Core (architect only): `Package.swift`, `.gitignore`, `docs/spec.md`,
 `Sources/Spin/main.swift`, `Sources/Spin/Core/**`, `Tests/SpinTests/CoreTests.swift`.

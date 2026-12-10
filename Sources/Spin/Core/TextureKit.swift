@@ -117,7 +117,9 @@ struct Field {
 
 /// A soft light card painted into an environment map (see `TextureKit.environment`).
 struct EnvironmentLight {
-    /// Degrees. 0 = +Z (toward the viewer's side), 90 = +X.
+    /// Degrees around +Y in scene space, verified by render: 0 = +Z (the
+    /// viewer's side, so it reflects in the front of objects), 90 = +X (right),
+    /// 180 = -Z (behind the scene), -90 = -X (left).
     var azimuth: CGFloat
     /// Degrees above the horizon (-90...90).
     var elevation: CGFloat
@@ -226,7 +228,11 @@ enum TextureKit {
             context.drawLinearGradient(
                 gradient, start: .zero, end: CGPoint(x: 0, y: height), options: [])
             for light in lights {
-                let centerX = (light.azimuth / 360 + 0.5) * CGFloat(width)
+                // SceneKit puts -X at the centre column of an equirectangular map,
+                // +Z a quarter to its left and -Z a quarter to its right.
+                var column = (0.25 - light.azimuth / 360).truncatingRemainder(dividingBy: 1)
+                if column < 0 { column += 1 }
+                let centerX = column * CGFloat(width)
                 let centerY = (light.elevation + 90) / 180 * CGFloat(height)
                 let radiusX = light.width / 360 * CGFloat(width) / 2
                 let radiusY = light.height / 180 * CGFloat(height) / 2

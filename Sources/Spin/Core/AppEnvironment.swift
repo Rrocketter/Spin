@@ -72,15 +72,15 @@ final class AppEnvironment {
         coordinator.start()
     }
 
-    /// Fires on the main run loop after any setting, playback value or power
-    /// state changed. Subscribers then read `sceneInput()` / `isRenderingPaused`.
+    /// Fires on the main queue just after any setting, playback value or power
+    /// state changed (also during menu tracking and window drags). Subscribers then read `sceneInput()` / `isRenderingPaused`.
     var changes: AnyPublisher<Void, Never> {
         Publishers.Merge3(
             settings.objectWillChange.map { _ in () },
             store.objectWillChange.map { _ in () },
             power.objectWillChange.map { _ in () }
         )
-        .receive(on: RunLoop.main)
+        .receive(on: DispatchQueue.main)
         .eraseToAnyPublisher()
     }
 
