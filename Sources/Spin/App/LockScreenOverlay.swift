@@ -1,6 +1,6 @@
 // PACKAGE: app-shell. The live lock screen overlay (spec §9.7): a window that is
-// never key, never main and ignores the mouse, a content view with two layouts,
-// and the SwiftUI text block. Main thread only.
+// never key, never main and ignores the mouse, a content view with the full
+// screen scene and its mask, and the SwiftUI text block. Main thread only.
 import AppKit
 import Combine
 import SceneKit
@@ -44,8 +44,8 @@ struct LockScreenInfoView: View {
     }
 }
 
-/// Holds the SCNView and the two layouts. `attach` builds everything, `detach`
-/// releases the scene and the SwiftUI views, so nothing renders while unlocked.
+/// Holds the SCNView, the top shade and the text block. `attach` builds everything,
+/// `detach` releases the scene and the SwiftUI views, so nothing renders while unlocked.
 final class LockScreenContentView: NSView {
     private let env = AppEnvironment.shared
     private var scnView: SCNView?
@@ -54,11 +54,11 @@ final class LockScreenContentView: NSView {
     private var presentedKind: SceneKind?
     private var cancellables = Set<AnyCancellable>()
     private var progressTimer: Timer?
-    private(set) var currentLayout: LockScreenLayout?
-    private var maskSize: CGSize = .zero
+    private var maskState: (size: CGSize, others: [CGRect])?
+    /// Rects of other apps' lock screen windows, in this view's coordinates.
+    private var otherHoles: [CGRect] = []
+    private(set) var framesPerSecond = 30
 
-    private let cardBox = NSView()
-    private let blur = NSVisualEffectView()
     private let shade = NSView()
     private let shadeGradient = CAGradientLayer()
 
@@ -66,15 +66,6 @@ final class LockScreenContentView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
-
-        cardBox.wantsLayer = true
-        cardBox.layer?.cornerRadius = 28
-        cardBox.layer?.cornerCurve = .continuous
-        cardBox.layer?.masksToBounds = true
-        blur.material = .hudWindow
-        blur.blendingMode = .behindWindow
-        blur.state = .active
-        cardBox.addSubview(blur)
 
         shade.wantsLayer = true
         shadeGradient.colors = [NSColor.black.withAlphaComponent(0.55).cgColor, NSColor.clear.cgColor]
@@ -91,24 +82,34 @@ final class LockScreenContentView: NSView {
 
     // MARK: Attach and detach
 
-    /// Starts rendering in `layout`. Safe to call again to change the layout.
-    func attach(layout newLayout: LockScreenLayout) {
-        if currentLayout == newLayout, scnView != nil { return }
-        currentLayout = newLayout
-        if scnView == nil {
-            let view = SCNView(frame: bounds)
-            view.autoenablesDefaultLighting = false
-            view.allowsCameraControl = false
-            view.antialiasingMode = .multisampling4X
-            scnView = view
-            env.changes
-                .sink { [weak self] in self?.handleChange() }
-                .store(in: &cancellables)
-            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.applyInput() }
-            RunLoop.main.add(timer, forMode: .common)
-            progressTimer = timer
+    /// Starts rendering at `fps`. Safe to call again to change the rate.
+    func attach(framesPerSecond fps: Int) {
+        framesPerSecond = fps
+        if scnView != nil {
+            handleChange()
+            return
         }
-        rebuildViews()
+        let view = SCNView(frame: bounds)
+        view.autoenablesDefaultLighting = false
+        view.allowsCameraControl = false
+        view.antialiasingMode = .multisampling4X
+        view.backgroundColor = .black
+        view.layer?.isOpaque = true
+        scnView = view
+        env.changes
+            .sink { [weak self] in self?.handleChange() }
+            .store(in: &cancellables)
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.applyInput() }
+        RunLoop.main.add(timer, forMode: .common)
+        progressTimer = timer
+
+        let host = NSHostingView(rootView: LockScreenInfoView(store: env.store, boxed: true))
+        host.sceneBridgingOptions = []
+        info = host
+        addSubview(view)
+        addSubview(shade)
+        addSubview(host)
+        needsLayout = true
         handleChange()
     }
 
@@ -128,73 +129,40 @@ final class LockScreenContentView: NSView {
         info = nil
         spinScene = nil
         presentedKind = nil
-        currentLayout = nil
-        cardBox.removeFromSuperview()
         shade.removeFromSuperview()
         layer?.mask = nil
-        maskSize = .zero
+        maskState = nil
     }
 
-    private func rebuildViews() {
-        guard let scnView, let layout = currentLayout else { return }
-        [cardBox, shade].forEach { $0.removeFromSuperview() }
-        scnView.removeFromSuperview()
-        info?.removeFromSuperview()
-        let host = NSHostingView(rootView: LockScreenInfoView(store: env.store, boxed: layout == .full))
-        host.sceneBridgingOptions = []
-        info = host
-        switch layout {
-        case .card:
-            layer?.mask = nil
-            maskSize = .zero
-            scnView.backgroundColor = .clear
-            scnView.layer?.isOpaque = false
-            addSubview(cardBox)
-            cardBox.addSubview(scnView)
-            cardBox.addSubview(host)
-        case .full:
-            scnView.backgroundColor = .black
-            scnView.layer?.isOpaque = true
-            addSubview(scnView)
-            addSubview(shade)
-            addSubview(host)
-        }
-        needsLayout = true
-        // The scene kind or the input differs between layouts.
-        spinScene = nil
-        presentedKind = nil
+    /// Sets the clear holes for other apps' lock screen windows and redraws the mask.
+    func setOtherHoles(_ rects: [CGRect]) {
+        otherHoles = rects
+        if scnView != nil { applyMask() }
     }
 
     // MARK: Layout
 
     override func layout() {
         super.layout()
-        guard let layout = currentLayout, let scnView else { return }
-        switch layout {
-        case .card:
-            cardBox.frame = LockScreenGeometry.cardFrame(in: bounds)
-            blur.frame = cardBox.bounds
-            let textHeight: CGFloat = 100
-            scnView.frame = CGRect(
-                x: 0, y: textHeight, width: cardBox.bounds.width, height: cardBox.bounds.height - textHeight)
-            info?.frame = CGRect(x: 24, y: 0, width: cardBox.bounds.width - 48, height: textHeight - 8)
-        case .full:
-            scnView.frame = bounds
-            let shadeHeight = bounds.height * LockScreenGeometry.topShadeFraction
-            shade.frame = CGRect(x: 0, y: bounds.height - shadeHeight, width: bounds.width, height: shadeHeight)
-            shadeGradient.frame = shade.bounds
-            info?.frame = CGRect(x: 24, y: 24, width: min(420, max(0, bounds.width - 48)), height: 130)
-            applyMask()
-        }
+        guard let scnView else { return }
+        scnView.frame = bounds
+        let shadeHeight = bounds.height * LockScreenGeometry.topShadeFraction
+        shade.frame = CGRect(x: 0, y: bounds.height - shadeHeight, width: bounds.width, height: shadeHeight)
+        shadeGradient.frame = shade.bounds
+        info?.frame = CGRect(x: 24, y: 24, width: min(420, max(0, bounds.width - 48)), height: 130)
+        applyMask()
         if scnView.bounds.width > 0, scnView.bounds.height > 0 {
             spinScene?.viewportDidChange(aspect: scnView.bounds.width / scnView.bounds.height)
         }
     }
 
+    /// One layer mask: the password area and every other window are clear.
     private func applyMask() {
-        guard bounds.size != maskSize, bounds.width > 0, bounds.height > 0 else { return }
-        maskSize = bounds.size
-        guard let image = LockScreenGeometry.maskImage(size: bounds.size) else { return }
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        if let maskState, maskState.size == bounds.size, !LockScreenHoles.changed(maskState.others, otherHoles) { return }
+        maskState = (bounds.size, otherHoles)
+        let holes = LockScreenGeometry.holes(in: bounds, others: otherHoles)
+        guard let image = LockScreenGeometry.maskImage(size: bounds.size, holes: holes) else { return }
         let mask = CALayer()
         mask.frame = bounds
         mask.contents = image
@@ -204,27 +172,17 @@ final class LockScreenContentView: NSView {
 
     // MARK: Updates
 
-    private var sceneKind: SceneKind {
-        currentLayout == .card ? .turntable : env.settings.scene
-    }
-
     private func currentInput() -> SceneInput {
         let settings = env.settings, store = env.store
-        let card = currentLayout == .card
-        let kind = sceneKind
         return SceneInput.make(
             snapshot: store.snapshot, artwork: store.artwork, recents: store.recents,
-            framing: card || !kind.supportsFraming ? .mid : settings.framing,
-            transparent: card, hideArtWhenPaused: settings.hideArtWhenPaused)
-    }
-
-    private var renderPaused: Bool {
-        currentLayout == .full && RenderPolicy.isPaused(scene: sceneKind, lowPower: env.power.isLowPower)
+            framing: settings.scene.supportsFraming ? settings.framing : .mid,
+            transparent: false, hideArtWhenPaused: settings.hideArtWhenPaused)
     }
 
     private func handleChange() {
-        guard let scnView, currentLayout != nil else { return }
-        let kind = sceneKind
+        guard let scnView else { return }
+        let kind = env.settings.scene
         if presentedKind != kind || spinScene == nil {
             let made = SceneRegistry.make(kind)
             spinScene = made
@@ -238,22 +196,14 @@ final class LockScreenContentView: NSView {
         } else {
             applyInput()
         }
-        let paused = renderPaused
-        spinScene?.scene.isPaused = paused
-        if paused {
-            scnView.isPlaying = false
-            scnView.rendersContinuously = false
-            scnView.needsDisplay = true
-        } else {
-            scnView.preferredFramesPerSecond = currentLayout == .card ? 30 : RenderPolicy.preferredFramesPerSecond(lowPower: env.power.isLowPower)
-            scnView.isPlaying = true
-        }
+        spinScene?.scene.isPaused = false
+        scnView.preferredFramesPerSecond = framesPerSecond
+        scnView.isPlaying = true
     }
 
     private func applyInput() {
-        guard let spinScene, currentLayout != nil else { return }
-        spinScene.apply(currentInput(), animated: !renderPaused)
-        if renderPaused { scnView?.needsDisplay = true }
+        guard let spinScene else { return }
+        spinScene.apply(currentInput(), animated: true)
     }
 }
 
@@ -267,10 +217,19 @@ final class LockScreenOverlay {
     private var hiding = false
 
     var isShown: Bool { content.isAttached && !hiding }
-    var layout: LockScreenLayout? { content.currentLayout }
+    var framesPerSecond: Int { content.framesPerSecond }
 
-    /// Shows the overlay in `layout` on `screen`, or switches its layout.
-    func show(layout: LockScreenLayout, on screen: NSScreen) {
+    /// Changes the render rate of a shown overlay.
+    func setFramesPerSecond(_ fps: Int) {
+        guard isShown, fps != content.framesPerSecond else { return }
+        content.attach(framesPerSecond: fps)
+    }
+
+    /// Sets the clear holes for other apps' lock screen windows (content view coordinates).
+    func setOtherHoles(_ rects: [CGRect]) { content.setOtherHoles(rects) }
+
+    /// Shows the overlay on `screen` at `fps`.
+    func show(on screen: NSScreen, framesPerSecond fps: Int) {
         hideToken += 1
         hiding = false
         guard SkyLight.shared != nil else { return }
@@ -278,7 +237,7 @@ final class LockScreenOverlay {
         if window.frame != screen.frame { window.setFrame(screen.frame, display: true) }
         content.frame = CGRect(origin: .zero, size: screen.frame.size)
         let wasHidden = !window.isVisible || window.alphaValue < 0.01
-        content.attach(layout: layout)
+        content.attach(framesPerSecond: fps)
         content.layoutSubtreeIfNeeded()
         window.orderFrontRegardless()
         if !delegated {

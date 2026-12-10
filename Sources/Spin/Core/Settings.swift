@@ -92,10 +92,13 @@ enum SettingsKey {
     static let hideArtWhenPaused = "hideArtWhenPaused"
     /// Set once the one-time "wallpaper is the default" migration has run.
     static let wallpaperDefaultMigrated = "wallpaperDefaultMigrated"
-    /// Old on/off toggle of the wallpaper still. Read once to migrate to `lockScreenMode`.
+    /// Old on/off toggle of the wallpaper still. Read once to migrate to `liveLockScreen`.
     static let legacyLockScreenEnabled = "lockScreenEnabled"
-    static let lockScreenMode = "lockScreenMode"
-    static let lockScreenBatteryThreshold = "lockScreenBatteryThreshold"
+    /// Old four-way mode (off, card, auto, full). Read once, then removed.
+    static let legacyLockScreenMode = "lockScreenMode"
+    /// Old battery threshold of Auto mode. Removed.
+    static let legacyLockScreenBatteryThreshold = "lockScreenBatteryThreshold"
+    static let liveLockScreen = "liveLockScreen"
     /// Written by the playback package: album keys of the recents stack.
     static let recentCoverIDs = "recentCoverIDs"
 }
@@ -116,10 +119,23 @@ final class AppSettings: ObservableObject {
     @Published var hideArtWhenPaused: Bool { didSet { defaults.set(hideArtWhenPaused, forKey: SettingsKey.hideArtWhenPaused) } }
 
     /// Live overlay on the lock screen (spec §9.7).
-    @Published var lockScreenMode: LockScreenMode { didSet { defaults.set(lockScreenMode.rawValue, forKey: SettingsKey.lockScreenMode) } }
-    /// Auto mode shows the full screen layout from this battery percentage upward, on AC power.
-    @Published var lockScreenBatteryThreshold: Int {
-        didSet { defaults.set(lockScreenBatteryThreshold, forKey: SettingsKey.lockScreenBatteryThreshold) }
+    @Published var lockScreenEnabled: Bool { didSet { defaults.set(lockScreenEnabled, forKey: SettingsKey.liveLockScreen) } }
+
+    /// The Live Lock Screen toggle. A stored value wins. Otherwise the old mode maps
+    /// off to off and anything else to on, then the old toggle (false is off). Default on.
+    static func migrateLockScreen(_ defaults: UserDefaults) -> Bool {
+        let enabled: Bool
+        if let stored = defaults.object(forKey: SettingsKey.liveLockScreen) as? Bool {
+            enabled = stored
+        } else if let mode = defaults.string(forKey: SettingsKey.legacyLockScreenMode) {
+            enabled = mode != "off"
+        } else {
+            enabled = (defaults.object(forKey: SettingsKey.legacyLockScreenEnabled) as? Bool) != false
+        }
+        defaults.set(enabled, forKey: SettingsKey.liveLockScreen)
+        defaults.removeObject(forKey: SettingsKey.legacyLockScreenMode)
+        defaults.removeObject(forKey: SettingsKey.legacyLockScreenBatteryThreshold)
+        return enabled
     }
 
     /// Wallpaper became the default mode. Runs once for new and existing installs.
@@ -139,12 +155,7 @@ final class AppSettings: ObservableObject {
         displaySize = defaults.string(forKey: SettingsKey.displaySize).flatMap(DisplaySize.init(rawValue:)) ?? .medium
         pinToDesktop = defaults.bool(forKey: SettingsKey.pinToDesktop)
         hideArtWhenPaused = defaults.bool(forKey: SettingsKey.hideArtWhenPaused)
-        let legacyOff = (defaults.object(forKey: SettingsKey.legacyLockScreenEnabled) as? Bool) == false
-        lockScreenMode = defaults.string(forKey: SettingsKey.lockScreenMode).flatMap(LockScreenMode.init(rawValue:))
-            ?? (legacyOff ? .off : .auto)
-        let threshold = defaults.object(forKey: SettingsKey.lockScreenBatteryThreshold) as? Int
-        lockScreenBatteryThreshold = threshold.flatMap { LockScreenPolicy.thresholds.contains($0) ? $0 : nil }
-            ?? LockScreenPolicy.defaultThreshold
+        lockScreenEnabled = Self.migrateLockScreen(defaults)
     }
 
     var displayMode: DisplayMode {

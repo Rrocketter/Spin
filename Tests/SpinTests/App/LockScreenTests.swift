@@ -25,8 +25,7 @@ final class LockScreenTests: XCTestCase {
         XCTAssertEqual(settings.displayMode, .wallpaper)
         XCTAssertTrue(settings.pinToDesktop)
         XCTAssertFalse(settings.transparent)
-        XCTAssertEqual(settings.lockScreenMode, .auto)
-        XCTAssertEqual(settings.lockScreenBatteryThreshold, 50)
+        XCTAssertTrue(settings.lockScreenEnabled)
     }
 
     func testMigrationMovesExistingInstallOnceOnly() {
@@ -42,29 +41,42 @@ final class LockScreenTests: XCTestCase {
         XCTAssertTrue(d.bool(forKey: SettingsKey.wallpaperDefaultMigrated))
     }
 
-    func testLockScreenSettingsPersist() {
+    func testLockScreenSettingPersists() {
         let d = defaults()
         let settings = AppSettings(defaults: d)
-        settings.lockScreenMode = .full
-        settings.lockScreenBatteryThreshold = 75
-        let again = AppSettings(defaults: d)
-        XCTAssertEqual(again.lockScreenMode, .full)
-        XCTAssertEqual(again.lockScreenBatteryThreshold, 75)
+        settings.lockScreenEnabled = false
+        XCTAssertFalse(AppSettings(defaults: d).lockScreenEnabled)
+        settings.lockScreenEnabled = true
+        XCTAssertTrue(AppSettings(defaults: d).lockScreenEnabled)
     }
 
-    func testOldToggleMigratesToMode() {
+    func testOldModeMigratesToToggleAndDropsOldKeys() {
+        for (mode, expected) in [("off", false), ("card", true), ("auto", true), ("full", true), ("junk", true)] {
+            let d = defaults()
+            d.set(mode, forKey: SettingsKey.legacyLockScreenMode)
+            d.set(75, forKey: SettingsKey.legacyLockScreenBatteryThreshold)
+            XCTAssertEqual(AppSettings(defaults: d).lockScreenEnabled, expected, mode)
+            XCTAssertNil(d.object(forKey: SettingsKey.legacyLockScreenMode))
+            XCTAssertNil(d.object(forKey: SettingsKey.legacyLockScreenBatteryThreshold))
+        }
+    }
+
+    func testOldToggleMigratesAndStoredValueWins() {
         let off = defaults()
         off.set(false, forKey: SettingsKey.legacyLockScreenEnabled)
-        XCTAssertEqual(AppSettings(defaults: off).lockScreenMode, .off)
+        XCTAssertFalse(AppSettings(defaults: off).lockScreenEnabled)
         let on = defaults()
         on.set(true, forKey: SettingsKey.legacyLockScreenEnabled)
-        XCTAssertEqual(AppSettings(defaults: on).lockScreenMode, .auto)
-        // A stored mode wins over the old toggle; a bad threshold falls back.
-        off.set("card", forKey: SettingsKey.lockScreenMode)
-        off.set(33, forKey: SettingsKey.lockScreenBatteryThreshold)
-        let settings = AppSettings(defaults: off)
-        XCTAssertEqual(settings.lockScreenMode, .card)
-        XCTAssertEqual(settings.lockScreenBatteryThreshold, 50)
+        XCTAssertTrue(AppSettings(defaults: on).lockScreenEnabled)
+        // The old mode wins over the old toggle; the new key wins over both.
+        let both = defaults()
+        both.set(false, forKey: SettingsKey.legacyLockScreenEnabled)
+        both.set("full", forKey: SettingsKey.legacyLockScreenMode)
+        XCTAssertTrue(AppSettings(defaults: both).lockScreenEnabled)
+        let stored = defaults()
+        stored.set("off", forKey: SettingsKey.legacyLockScreenMode)
+        stored.set(true, forKey: SettingsKey.liveLockScreen)
+        XCTAssertTrue(AppSettings(defaults: stored).lockScreenEnabled)
     }
 
     func testDisplayModeMapsOntoExistingSettings() {
@@ -150,56 +162,115 @@ final class LockScreenTests: XCTestCase {
         XCTAssertEqual(store.screenKeys, ["A@2"])
     }
 
-    // MARK: Layout decision
+    // MARK: Frame rate
 
-    private func power(ac: Bool, battery: Int?, low: Bool = false) -> LockScreenPower {
-        LockScreenPower(onACPower: ac, batteryPercent: battery, lowPowerMode: low)
-    }
-
-    func testOffAndFixedModes() {
-        let p = power(ac: true, battery: 100)
-        XCTAssertNil(LockScreenPolicy.layout(mode: .off, power: p, threshold: 50))
-        XCTAssertEqual(LockScreenPolicy.layout(mode: .card, power: p, threshold: 50), .card)
-        XCTAssertEqual(LockScreenPolicy.layout(mode: .full, power: power(ac: false, battery: 5, low: true), threshold: 50), .full)
-    }
-
-    func testAutoUsesFullOnlyOnACWithEnoughChargeAndNoLowPower() {
-        func layout(_ p: LockScreenPower, _ threshold: Int = 50) -> LockScreenLayout? {
-            LockScreenPolicy.layout(mode: .auto, power: p, threshold: threshold)
+    func testFramesPerSecondFollowsPower() {
+        func fps(ac: Bool, low: Bool) -> Int {
+            LockScreenPolicy.framesPerSecond(power: LockScreenPower(onACPower: ac, lowPowerMode: low))
         }
-        XCTAssertEqual(layout(power(ac: true, battery: 80)), .full)
-        XCTAssertEqual(layout(power(ac: true, battery: 50)), .full)  // threshold counts
-        XCTAssertEqual(layout(power(ac: true, battery: 49)), .card)
-        XCTAssertEqual(layout(power(ac: false, battery: 90)), .card)
-        XCTAssertEqual(layout(power(ac: true, battery: 90, low: true)), .card)
-        XCTAssertEqual(layout(power(ac: true, battery: 60), 75), .card)
-        XCTAssertEqual(layout(power(ac: true, battery: 100), 100), .full)
-        // A desktop without a battery counts as charged, but only on AC power.
-        XCTAssertEqual(layout(power(ac: true, battery: nil)), .full)
-        XCTAssertEqual(layout(power(ac: true, battery: nil, low: true)), .card)
-        XCTAssertEqual(layout(power(ac: false, battery: nil)), .card)
+        XCTAssertEqual(fps(ac: true, low: false), 60)
+        XCTAssertEqual(fps(ac: false, low: false), 30)
+        XCTAssertEqual(fps(ac: true, low: true), 30)
+        XCTAssertEqual(fps(ac: false, low: true), 30)
     }
 
-    func testThresholdChoices() {
-        XCTAssertEqual(LockScreenPolicy.thresholds, [25, 50, 75, 100])
-        XCTAssertTrue(LockScreenPolicy.thresholds.contains(LockScreenPolicy.defaultThreshold))
+    // MARK: Other windows
+
+    private let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    private let level = 2_147_483_628
+
+    private func window(
+        pid: Int32 = 99, layer: Int? = nil, alpha: Double = 1, _ bounds: CGRect
+    ) -> ForeignWindow {
+        ForeignWindow(ownerPID: pid, layer: layer ?? level, alpha: alpha, bounds: bounds)
+    }
+
+    private func rects(_ windows: [ForeignWindow], screen: CGRect? = nil) -> [CGRect] {
+        LockScreenHoles.rects(windows: windows, ownPID: 1, shieldingLevel: level, screen: screen ?? self.screen)
+    }
+
+    func testMusicPanelBecomesPaddedHoleInViewCoordinates() {
+        // 350 x 244 panel, centred, top edge 50 % down: CG y = 450.
+        let panel = CGRect(x: 545, y: 450, width: 350, height: 244)
+        let result = rects([window(panel)])
+        // View y is flipped: bottom = 900 - 694 = 206. Padded by 12 on every side.
+        XCTAssertEqual(result, [CGRect(x: 533, y: 194, width: 374, height: 268)])
+    }
+
+    func testConversionHandlesAScreenWithAnOffset() {
+        let second = CGRect(x: 1440, y: -200, width: 1920, height: 1080)
+        let global = CGRect(x: 1440 + 100, y: -200 + 50, width: 300, height: 200)
+        XCTAssertEqual(
+            LockScreenHoles.contentRect(fromGlobal: global, screen: second),
+            CGRect(x: 100, y: 1080 - 50 - 200, width: 300, height: 200))
+        XCTAssertEqual(rects([window(global)], screen: second).count, 1)
+        // A window on the first screen is not on this one.
+        XCTAssertTrue(rects([window(CGRect(x: 100, y: 100, width: 300, height: 200))], screen: second).isEmpty)
+    }
+
+    func testFilterSkipsOurWindowsLowLayersFadedAndBigShields() {
+        let box = CGRect(x: 500, y: 300, width: 300, height: 200)
+        XCTAssertEqual(rects([window(box)]).count, 1)
+        XCTAssertTrue(rects([window(pid: 1, box)]).isEmpty)  // ours
+        XCTAssertTrue(rects([window(layer: level - 2, box)]).isEmpty)
+        XCTAssertEqual(rects([window(layer: level - 1, box)]).count, 1)
+        XCTAssertTrue(rects([window(layer: 0, box)]).isEmpty)
+        XCTAssertTrue(rects([window(alpha: 0.01, box)]).isEmpty)
+        XCTAssertEqual(rects([window(alpha: 0.5, box)]).count, 1)
+        // 70 % or more of the width or the height is a shield.
+        XCTAssertTrue(rects([window(screen)]).isEmpty)
+        XCTAssertTrue(rects([window(CGRect(x: 0, y: 100, width: 1008, height: 100))]).isEmpty)
+        XCTAssertTrue(rects([window(CGRect(x: 100, y: 0, width: 100, height: 630))]).isEmpty)
+        XCTAssertEqual(rects([window(CGRect(x: 0, y: 100, width: 1007, height: 100))]).count, 1)
+        // Empty windows are skipped.
+        XCTAssertTrue(rects([window(CGRect(x: 10, y: 10, width: 0, height: 50))]).isEmpty)
+    }
+
+    func testHolesStayInsideTheScreen() {
+        let atEdge = CGRect(x: 0, y: 0, width: 200, height: 100)  // top left corner
+        XCTAssertEqual(rects([window(atEdge)]), [CGRect(x: 0, y: 788, width: 212, height: 112)])
+        let hanging = CGRect(x: 1340, y: 850, width: 200, height: 100)  // partly off the bottom right
+        let result = rects([window(hanging)])
+        XCTAssertEqual(result.count, 1)
+        XCTAssertTrue(CGRect(origin: .zero, size: screen.size).contains(result[0]))
+    }
+
+    func testChangeDetectionIgnoresOrderAndSubPointNoise() {
+        let a = CGRect(x: 10, y: 20, width: 100, height: 50)
+        let b = CGRect(x: 300, y: 40, width: 80, height: 80)
+        XCTAssertFalse(LockScreenHoles.changed([a, b], [b, a]))
+        XCTAssertFalse(LockScreenHoles.changed([a], [a.offsetBy(dx: 0.2, dy: -0.3)]))
+        XCTAssertTrue(LockScreenHoles.changed([a], [a.offsetBy(dx: 2, dy: 0)]))
+        XCTAssertTrue(LockScreenHoles.changed([a], [a, b]))
+        XCTAssertTrue(LockScreenHoles.changed([], [a]))
+        XCTAssertFalse(LockScreenHoles.changed([], []))
+    }
+
+    func testRectsAreSortedSoTheSameSetComparesEqual() {
+        let one = window(CGRect(x: 100, y: 100, width: 100, height: 100))
+        let two = window(CGRect(x: 600, y: 300, width: 100, height: 100))
+        XCTAssertEqual(rects([one, two]), rects([two, one]))
+    }
+
+    func testWindowInfoIsReadFromTheWindowListEntry() throws {
+        let info: [String: Any] = [
+            kCGWindowOwnerPID as String: NSNumber(value: 4242), kCGWindowLayer as String: NSNumber(value: 2_147_483_628),
+            kCGWindowAlpha as String: NSNumber(value: 0.8),
+            kCGWindowBounds as String: ["X": 10, "Y": 20, "Width": 300, "Height": 200] as [String: Any],
+        ]
+        let window = try XCTUnwrap(ForeignWindow(info: info))
+        XCTAssertEqual(window, ForeignWindow(ownerPID: 4242, layer: 2_147_483_628, alpha: 0.8, bounds: CGRect(x: 10, y: 20, width: 300, height: 200)))
+        XCTAssertNil(ForeignWindow(info: [kCGWindowOwnerPID as String: NSNumber(value: 1)]))
+    }
+
+    func testScanScheduleIsFastForFiveSecondsThenSlow() {
+        XCTAssertEqual(LockScreenScan.nextInterval(elapsed: 0), 0.5)
+        XCTAssertEqual(LockScreenScan.nextInterval(elapsed: 4.9), 0.5)
+        XCTAssertEqual(LockScreenScan.nextInterval(elapsed: 5), 2)
+        XCTAssertEqual(LockScreenScan.nextInterval(elapsed: 600), 2)
     }
 
     // MARK: Geometry
-
-    func testCardFrameIsCentredAndSitsAt58Percent() {
-        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let card = LockScreenGeometry.cardFrame(in: screen)
-        XCTAssertEqual(card.size, CGSize(width: 520, height: 300))
-        XCTAssertEqual(card.midX, 720, accuracy: 0.001)
-        // Centre is 58% down from the top: 900 - 522 = 378 from the bottom.
-        XCTAssertEqual(card.midY, 378, accuracy: 0.001)
-        XCTAssertTrue(screen.contains(card))
-        // The same on a screen that does not start at the origin.
-        let shifted = LockScreenGeometry.cardFrame(in: screen.offsetBy(dx: 100, dy: -200))
-        XCTAssertEqual(shifted.origin.x, card.origin.x + 100, accuracy: 0.001)
-        XCTAssertEqual(shifted.origin.y, card.origin.y - 200, accuracy: 0.001)
-    }
 
     func testMaskRectIsBottomCentre() {
         let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
@@ -210,9 +281,20 @@ final class LockScreenTests: XCTestCase {
         XCTAssertTrue(screen.contains(rect))
     }
 
-    func testMaskImageIsOpaqueAwayFromTheHoleAndClearInsideIt() throws {
+    func testHolesListPasswordAreaFirstThenOthers() {
+        let bounds = CGRect(x: 0, y: 0, width: 1000, height: 600)
+        let other = CGRect(x: 100, y: 300, width: 200, height: 100)
+        let holes = LockScreenGeometry.holes(in: bounds, others: [other])
+        XCTAssertEqual(holes.count, 2)
+        XCTAssertEqual(holes[0].rect, LockScreenGeometry.maskRect(in: bounds))
+        XCTAssertEqual(holes[1], LockScreenHole(rect: other, cornerRadius: 22, feather: 24))
+    }
+
+    func testMaskImageIsOpaqueAwayFromHolesAndClearInsideThem() throws {
         let size = CGSize(width: 1000, height: 600)
-        let image = try XCTUnwrap(LockScreenGeometry.maskImage(size: size, scale: 0.25))
+        let other = CGRect(x: 100, y: 300, width: 200, height: 120)
+        let holes = LockScreenGeometry.holes(in: CGRect(origin: .zero, size: size), others: [other])
+        let image = try XCTUnwrap(LockScreenGeometry.maskImage(size: size, holes: holes, scale: 0.25))
         XCTAssertEqual(image.width, 250)
         XCTAssertEqual(image.height, 150)
         func alpha(x: Int, yFromBottom: Int) -> UInt8 {
@@ -223,9 +305,11 @@ final class LockScreenTests: XCTestCase {
             context.draw(image, in: CGRect(x: -x, y: -yFromBottom, width: image.width, height: image.height))
             return pixel[3]
         }
-        let hole = LockScreenGeometry.maskRect(in: CGRect(origin: .zero, size: size))
-        XCTAssertLessThan(alpha(x: Int(hole.midX / 4), yFromBottom: Int(hole.midY / 4)), 8)
+        let password = holes[0].rect
+        XCTAssertLessThan(alpha(x: Int(password.midX / 4), yFromBottom: Int(password.midY / 4)), 8)
+        XCTAssertLessThan(alpha(x: Int(other.midX / 4), yFromBottom: Int(other.midY / 4)), 8)
         XCTAssertGreaterThan(alpha(x: 5, yFromBottom: 140), 247)
-        XCTAssertGreaterThan(alpha(x: Int(hole.midX / 4), yFromBottom: 140), 247)
+        XCTAssertGreaterThan(alpha(x: Int(password.midX / 4), yFromBottom: 140), 247)
+        XCTAssertGreaterThan(alpha(x: 200, yFromBottom: 100), 247)
     }
 }

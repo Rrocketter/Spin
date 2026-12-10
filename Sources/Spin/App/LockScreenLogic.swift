@@ -1,6 +1,6 @@
 // PACKAGE: app-shell. Pure rules for the live lock screen overlay (spec §9.7):
-// the mode setting, which layout to show, the frame geometry, and the leftover
-// bookkeeping that lets us put the user's own wallpaper back after an older
+// the frame rate, the clear holes (the password area and other apps' lock screen
+// windows), the scan schedule, and the leftover bookkeeping that lets us put the user's own wallpaper back after an older
 // version that set a still. No AppKit side effects, so tests reach it.
 import CoreGraphics
 import CoreImage
@@ -119,70 +119,132 @@ enum LockScreenFiles {
     }
 }
 
-/// The lock screen setting (spec §9.7).
-enum LockScreenMode: String, CaseIterable, Identifiable {
-    case off, card, auto, full
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .off: return "Off"
-        case .card: return "Card only"
-        case .auto: return "Auto (Full screen when charging)"
-        case .full: return "Full screen always"
-        }
-    }
-}
-
-enum LockScreenLayout: Equatable { case card, full }
-
-/// What the layout rule needs to know about power.
+/// What the frame rate rule needs to know about power.
 struct LockScreenPower: Equatable {
     var onACPower: Bool
-    /// 0...100, or nil on a Mac without an internal battery.
-    var batteryPercent: Int?
     var lowPowerMode: Bool
 }
 
 enum LockScreenPolicy {
-    static let thresholds = [25, 50, 75, 100]
-    static let defaultThreshold = 50
+    /// 60 fps on AC power, 30 fps on battery or in Low Power Mode.
+    static func framesPerSecond(power: LockScreenPower) -> Int {
+        power.onACPower && !power.lowPowerMode ? 60 : 30
+    }
+}
 
-    /// The layout to show, or nil when the overlay is off. Auto gives the full
-    /// screen layout on AC power with enough charge and Low Power Mode off.
-    /// A Mac with no battery on AC power counts as charged.
-    static func layout(mode: LockScreenMode, power: LockScreenPower, threshold: Int) -> LockScreenLayout? {
-        switch mode {
-        case .off: return nil
-        case .card: return .card
-        case .full: return .full
-        case .auto:
-            let charged = power.batteryPercent.map { $0 >= threshold } ?? true
-            return power.onACPower && charged && !power.lowPowerMode ? .full : .card
+/// A clear region of the overlay, in the content view's coordinates (origin bottom left, points).
+struct LockScreenHole: Equatable {
+    var rect: CGRect
+    var cornerRadius: CGFloat
+    var feather: CGFloat
+}
+
+/// A window of another app, as read from `CGWindowListCopyWindowInfo`. `bounds` has a
+/// top left origin in global display coordinates.
+struct ForeignWindow: Equatable {
+    var ownerPID: Int32
+    var layer: Int
+    var alpha: Double
+    var bounds: CGRect
+
+    /// Reads one entry of the window list. Nil when a needed key is missing.
+    init?(info: [String: Any]) {
+        guard let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+            let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue,
+            let boundsInfo = info[kCGWindowBounds as String] as? NSDictionary,
+            let bounds = CGRect(dictionaryRepresentation: boundsInfo as CFDictionary)
+        else { return nil }
+        ownerPID = pid
+        self.layer = layer
+        alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
+        self.bounds = bounds
+    }
+
+    init(ownerPID: Int32, layer: Int, alpha: Double, bounds: CGRect) {
+        self.ownerPID = ownerPID
+        self.layer = layer
+        self.alpha = alpha
+        self.bounds = bounds
+    }
+}
+
+/// Which other windows leave a hole, and where (spec §9.7).
+enum LockScreenHoles {
+    static let padding: CGFloat = 12
+    static let cornerRadius: CGFloat = 22
+    static let feather: CGFloat = 24
+    /// Windows this big or bigger (in width or height) are shields, not panels.
+    static let maxScreenFraction: CGFloat = 0.7
+    static let minimumAlpha = 0.01
+
+    /// Rects in the content view's coordinates for the windows that should stay visible.
+    /// `screen` is the overlay's screen in global CG coordinates (top left origin).
+    /// A window counts when it is not ours, sits at the shielding level or one below,
+    /// is visible, touches the screen and is smaller than 70 % of the screen in both
+    /// dimensions. Each rect is padded, kept inside the screen, rounded to whole
+    /// points, and the result is sorted so equal sets compare equal.
+    static func rects(
+        windows: [ForeignWindow], ownPID: Int32, shieldingLevel: Int, screen: CGRect
+    ) -> [CGRect] {
+        guard screen.width > 0, screen.height > 0 else { return [] }
+        let local = CGRect(origin: .zero, size: screen.size)
+        let result = windows.compactMap { window -> CGRect? in
+            guard window.ownerPID != ownPID, window.layer >= shieldingLevel - 1,
+                window.alpha > minimumAlpha, window.bounds.width > 0, window.bounds.height > 0,
+                window.bounds.width < screen.width * maxScreenFraction,
+                window.bounds.height < screen.height * maxScreenFraction,
+                window.bounds.intersects(screen)
+            else { return nil }
+            let converted = contentRect(fromGlobal: window.bounds, screen: screen)
+            let padded = converted.insetBy(dx: -padding, dy: -padding).intersection(local)
+            guard !padded.isNull, padded.width > 0, padded.height > 0 else { return nil }
+            return rounded(padded)
         }
+        return sorted(result)
+    }
+
+    /// Global CG bounds (top left origin) to the content view's coordinates (bottom left origin).
+    static func contentRect(fromGlobal bounds: CGRect, screen: CGRect) -> CGRect {
+        CGRect(
+            x: bounds.minX - screen.minX, y: screen.maxY - bounds.maxY,
+            width: bounds.width, height: bounds.height)
+    }
+
+    /// True when the two sets differ after rounding and sorting.
+    static func changed(_ old: [CGRect], _ new: [CGRect]) -> Bool {
+        sorted(old.map(rounded)) != sorted(new.map(rounded))
+    }
+
+    private static func rounded(_ rect: CGRect) -> CGRect {
+        CGRect(x: rect.minX.rounded(), y: rect.minY.rounded(), width: rect.width.rounded(), height: rect.height.rounded())
+    }
+
+    private static func sorted(_ rects: [CGRect]) -> [CGRect] {
+        rects.sorted { ($0.minX, $0.minY, $0.width, $0.height) < ($1.minX, $1.minY, $1.width, $1.height) }
+    }
+}
+
+/// How often to look for other lock screen windows while locked.
+enum LockScreenScan {
+    static let fastInterval: TimeInterval = 0.5
+    static let fastDuration: TimeInterval = 5
+    static let slowInterval: TimeInterval = 2
+
+    /// Delay before the next scan, `elapsed` seconds after the lock. Every 0.5 s
+    /// for the first 5 s, then every 2 s.
+    static func nextInterval(elapsed: TimeInterval) -> TimeInterval {
+        elapsed < fastDuration ? fastInterval : slowInterval
     }
 }
 
 /// Frames in the overlay window's own coordinates (origin bottom left, points).
 enum LockScreenGeometry {
-    static let cardSize = CGSize(width: 520, height: 300)
-    /// Distance of the card centre from the top edge, as a fraction of the screen height.
-    static let cardCentreFromTop: CGFloat = 0.58
     static let maskSize = CGSize(width: 360, height: 260)
     static let maskBottomInset: CGFloat = 40
     static let maskFeather: CGFloat = 40
     static let maskCornerRadius: CGFloat = 44
-    /// The top part of the full screen layout that is darkened for the clock.
+    /// The top part of the screen that is darkened for the clock.
     static let topShadeFraction: CGFloat = 0.25
-
-    /// The card, centred horizontally, in `bounds`.
-    static func cardFrame(in bounds: CGRect) -> CGRect {
-        let centreY = bounds.maxY - bounds.height * cardCentreFromTop
-        return CGRect(
-            x: bounds.midX - cardSize.width / 2, y: centreY - cardSize.height / 2,
-            width: cardSize.width, height: cardSize.height)
-    }
 
     /// The clear region at the bottom centre, where macOS draws the user picture and
     /// the password field. The mask edge is feathered about `maskFeather / 2` points
@@ -193,32 +255,31 @@ enum LockScreenGeometry {
             width: maskSize.width, height: maskSize.height)
     }
 
-    /// Alpha mask for the full screen layout: opaque everywhere, clear inside
-    /// `maskRect`, with a soft edge `maskFeather` points wide around it. Nil on failure.
-    static func maskImage(size: CGSize, scale: CGFloat = 0.25) -> CGImage? {
-        let width = max(1, Int((size.width * scale).rounded())), height = max(1, Int((size.height * scale).rounded()))
-        let space = CGColorSpaceCreateDeviceGray()
-        guard let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: space, bitmapInfo: CGImageAlphaInfo.none.rawValue)
-        else { return nil }
-        // White = keep, black = clear. The gray image is turned into alpha below.
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        let hole = maskRect(in: CGRect(origin: .zero, size: size))
-        let scaled = CGRect(x: hole.minX * scale, y: hole.minY * scale, width: hole.width * scale, height: hole.height * scale)
-        context.setFillColor(gray: 0, alpha: 1)
-        context.addPath(CGPath(
-            roundedRect: scaled, cornerWidth: maskCornerRadius * scale, cornerHeight: maskCornerRadius * scale, transform: nil))
-        context.fillPath()
-        guard let hard = context.makeImage() else { return nil }
+    /// All holes of the overlay: the password area first, then one per other window.
+    static func holes(in bounds: CGRect, others: [CGRect]) -> [LockScreenHole] {
+        [LockScreenHole(rect: maskRect(in: bounds), cornerRadius: maskCornerRadius, feather: maskFeather)]
+            + others.map {
+                LockScreenHole(rect: $0, cornerRadius: LockScreenHoles.cornerRadius, feather: LockScreenHoles.feather)
+            }
+    }
 
+    /// Alpha mask: opaque everywhere, clear inside every hole, with a soft edge
+    /// `feather` points wide around each. Nil on failure.
+    static func maskImage(size: CGSize, holes: [LockScreenHole], scale: CGFloat = 0.25) -> CGImage? {
+        let width = max(1, Int((size.width * scale).rounded())), height = max(1, Int((size.height * scale).rounded()))
         let extent = CGRect(x: 0, y: 0, width: width, height: height)
-        let blurred = CIImage(cgImage: hard).clampedToExtent()
-            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: maskFeather * scale / 4])
-            .cropped(to: extent)
+        // One blur per feather width, then the groups are multiplied (white = keep, black = clear).
+        var combined = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: extent)
+        for feather in Set(holes.map(\.feather)).sorted() {
+            guard let hard = hardMask(width: width, height: height, scale: scale, holes: holes.filter { $0.feather == feather })
+            else { return nil }
+            let blurred = CIImage(cgImage: hard).clampedToExtent()
+                .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: feather * scale / 4])
+                .cropped(to: extent)
+            combined = blurred.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: combined])
+        }
         // Luminance to alpha: alpha = gray, colour white.
-        let toAlpha = blurred.applyingFilter("CIColorMatrix", parameters: [
+        let toAlpha = combined.applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0),
             "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0),
             "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0),
@@ -226,5 +287,24 @@ enum LockScreenGeometry {
             "inputBiasVector": CIVector(x: 1, y: 1, z: 1, w: 0),
         ])
         return CIContext().createCGImage(toAlpha, from: extent, format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+    }
+
+    private static func hardMask(width: Int, height: Int, scale: CGFloat, holes: [LockScreenHole]) -> CGImage? {
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        else { return nil }
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(gray: 0, alpha: 1)
+        for hole in holes {
+            let scaled = CGRect(
+                x: hole.rect.minX * scale, y: hole.rect.minY * scale,
+                width: hole.rect.width * scale, height: hole.rect.height * scale)
+            let radius = min(hole.cornerRadius * scale, scaled.width / 2, scaled.height / 2)
+            context.addPath(CGPath(roundedRect: scaled, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.fillPath()
+        }
+        return context.makeImage()
     }
 }

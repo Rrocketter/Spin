@@ -57,23 +57,7 @@ struct SpinMenuContent: View {
         Toggle("Pin Floating to Desktop", isOn: $settings.pinToDesktop)
             .disabled(settings.displayMode != .floating)
         Toggle("Hide Artwork When Paused", isOn: $settings.hideArtWhenPaused)
-        Menu("Lock Screen") {
-            ForEach(LockScreenMode.allCases) { mode in
-                Toggle(mode.displayName, isOn: Binding(
-                    get: { settings.lockScreenMode == mode },
-                    set: { _ in settings.lockScreenMode = mode }))
-            }
-            if settings.lockScreenMode == .auto {
-                Divider()
-                Menu("Full screen from") {
-                    ForEach(LockScreenPolicy.thresholds, id: \.self) { percent in
-                        Toggle("\(percent)%", isOn: Binding(
-                            get: { settings.lockScreenBatteryThreshold == percent },
-                            set: { _ in settings.lockScreenBatteryThreshold = percent }))
-                    }
-                }
-            }
-        }
+        Toggle("Live Lock Screen", isOn: $settings.lockScreenEnabled)
 
         if power.isLowPower && settings.effectiveScene.pausesInLowPowerMode {
             Divider()

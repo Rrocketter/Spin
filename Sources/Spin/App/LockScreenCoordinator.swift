@@ -1,5 +1,6 @@
-// PACKAGE: app-shell. Shows the live overlay while the screen is locked and picks
-// its layout from the setting and the power state (spec §9.7). Also puts back a
+// PACKAGE: app-shell. Shows the live overlay while the screen is locked, picks its
+// frame rate from the power state, and keeps holes clear for other apps' lock screen
+// windows (spec §9.7). Also puts back a
 // wallpaper that an older version replaced with a still. Main thread only.
 import AppKit
 import Combine
@@ -21,6 +22,9 @@ final class LockScreenCoordinator {
     private var powerSource: CFRunLoopSource?
     private var pollTimer: Timer?
     private var activity: NSObjectProtocol?
+    private var scanTimer: Timer?
+    private var lockedAt = Date()
+    private var lastHoles: [CGRect]?
 
     static let pollInterval: TimeInterval = 30
 
@@ -65,34 +69,80 @@ final class LockScreenCoordinator {
         locked = true
         power = Self.readPower()
         startPowerWatch()
+        lockedAt = Date()
+        lastHoles = nil
+        overlay.setOtherHoles([])
         // The store keeps polling Spotify and nothing here pauses it. Keep App Nap away while locked.
         activity = ProcessInfo.processInfo.beginActivity(
             options: .userInitiatedAllowingIdleSystemSleep, reason: "Spin lock screen overlay")
         evaluate()
+        scanWindows()
     }
 
     private func screenUnlocked() {
         guard locked else { return }
         locked = false
         stopPowerWatch()
+        stopScanning()
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
         overlay.hide()
     }
 
-    /// Shows, switches or hides the overlay for the current setting and power state.
+    /// Shows the overlay or hides it for the current setting, and sets its frame rate for the power state.
     private func evaluate() {
         guard locked else { return }
-        let state = LockScreenPower(
-            onACPower: power.onACPower, batteryPercent: power.batteryPercent, lowPowerMode: env.power.isLowPower)
-        guard let layout = LockScreenPolicy.layout(
-            mode: env.settings.lockScreenMode, power: state, threshold: env.settings.lockScreenBatteryThreshold),
-            let screen = Self.targetScreen
-        else {
+        guard env.settings.lockScreenEnabled, let screen = Self.targetScreen else {
             overlay.hide()
             return
         }
-        if overlay.layout != layout || !overlay.isShown { overlay.show(layout: layout, on: screen) }
+        let fps = LockScreenPolicy.framesPerSecond(
+            power: LockScreenPower(onACPower: power.onACPower, lowPowerMode: env.power.isLowPower))
+        if overlay.isShown {
+            overlay.setFramesPerSecond(fps)
+        } else {
+            overlay.show(on: screen, framesPerSecond: fps)
+        }
+    }
+
+    // MARK: Other lock screen windows
+
+    /// Looks for windows of other apps on the lock screen, rebuilds the mask when the
+    /// set changed, and schedules the next look. Stops when the screen unlocks.
+    private func scanWindows() {
+        scanTimer?.invalidate()
+        scanTimer = nil
+        guard locked else { return }
+        if let screen = Self.targetScreen, let frame = Self.cgFrame(of: screen) {
+            let rects = LockScreenHoles.rects(
+                windows: Self.otherWindows(), ownPID: ProcessInfo.processInfo.processIdentifier,
+                shieldingLevel: Int(CGShieldingWindowLevel()), screen: frame)
+            if lastHoles == nil || LockScreenHoles.changed(lastHoles ?? [], rects) {
+                lastHoles = rects
+                overlay.setOtherHoles(rects)
+            }
+        }
+        let delay = LockScreenScan.nextInterval(elapsed: Date().timeIntervalSince(lockedAt))
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in self?.scanWindows() }
+        RunLoop.main.add(timer, forMode: .common)
+        scanTimer = timer
+    }
+
+    private func stopScanning() {
+        scanTimer?.invalidate()
+        scanTimer = nil
+    }
+
+    /// On-screen windows with owner, layer, bounds and alpha. This needs no permission.
+    private static func otherWindows() -> [ForeignWindow] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.compactMap(ForeignWindow.init(info:))
+    }
+
+    /// The screen in global display coordinates (top left origin).
+    private static func cgFrame(of screen: NSScreen) -> CGRect? {
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+        return CGDisplayBounds(number.uint32Value)
     }
 
     private static var targetScreen: NSScreen? { NSScreen.screens.first ?? NSScreen.main }
@@ -128,23 +178,13 @@ final class LockScreenCoordinator {
         evaluate()
     }
 
-    /// Power source and charge. `lowPowerMode` is read live elsewhere.
+    /// Power source. `lowPowerMode` is read live elsewhere.
     static func readPower() -> LockScreenPower {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue() else {
-            return LockScreenPower(onACPower: false, batteryPercent: nil, lowPowerMode: false)
+            return LockScreenPower(onACPower: false, lowPowerMode: false)
         }
         let providing = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?
-        var percent: Int?
-        let sources = (IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as [CFTypeRef]?) ?? []
-        for source in sources {
-            guard let description = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
-                description[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
-                let current = description[kIOPSCurrentCapacityKey] as? Int,
-                let maximum = description[kIOPSMaxCapacityKey] as? Int, maximum > 0
-            else { continue }
-            percent = Int((Double(current) / Double(maximum) * 100).rounded())
-        }
-        return LockScreenPower(onACPower: providing == kIOPSACPowerValue, batteryPercent: percent, lowPowerMode: false)
+        return LockScreenPower(onACPower: providing == kIOPSACPowerValue, lowPowerMode: false)
     }
 
     // MARK: Old wallpaper still

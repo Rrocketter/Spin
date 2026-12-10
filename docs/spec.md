@@ -45,7 +45,7 @@ through. Packages are defined in §14.
 | F12 | Launch at login | app-shell | none (`SMAppService.mainApp`) | The toggle registers and unregisters the bundled app and reflects the real system status. |
 | F13 | Works standalone with built-in artwork | playback (player), bundle-art (covers) | `BuiltInArtwork`, `PlaybackSource.standalone` | With Spotify closed, the app shows a built-in record, spins, shows a progress bar and accepts the controls. Spotify stays closed. |
 | F15 | Wallpaper by default, Display picker | app-shell | `DisplayMode`, `AppSettings.displayMode` | A new or existing install starts in wallpaper mode (once, §13). The menu's Display submenu picks Wallpaper, Window or Floating. |
-| F16 | Live overlay on the lock screen | app-shell | `LockScreenCoordinator`, `LockScreenOverlay`, `LockScreenPolicy` | While the screen is locked, a live card or full screen scene shows above the lock screen and follows the music (§9.7). |
+| F16 | Live overlay on the lock screen | app-shell | `LockScreenCoordinator`, `LockScreenOverlay`, `LockScreenPolicy`, `LockScreenHoles` | While the screen is locked, the full screen live scene shows above the lock screen, with clear holes for other lock screen content and follows the music (§9.7). |
 | F14 | Low Power Mode pauses the two rooms | app-shell, Core rule | `PowerMonitor`, `RenderPolicy`, `AppEnvironment.isRenderingPaused` | In Low Power Mode the rooms stop rendering continuously; the Turntable scene keeps running at 30 fps. |
 
 ## 3. Architecture
@@ -712,26 +712,38 @@ missing, the overlay stays off and nothing else changes. Files in `Sources/Spin/
   screen sized, at `CGShieldingWindowLevel`, `canJoinAllSpaces`, `canBecomeKey` and
   `canBecomeMain` false, `ignoresMouseEvents` true. It never takes focus or mouse, so the
   macOS password field keeps working.
-- **Setting.** `lockScreenMode`: Off, Card only, Auto (default), Full screen always. Menu:
-  Lock Screen submenu, with a "Full screen from" picker (25, 50, 75, 100 %) for Auto.
-  `lockScreenBatteryThreshold` defaults to 50. The old `lockScreenEnabled` toggle maps
-  to Off (when it was off) or Auto.
-- **Auto rule** (`LockScreenPolicy.layout`). Full screen when on AC power AND battery
-  percentage is at least the threshold AND Low Power Mode is off; otherwise Card. A Mac with
-  no internal battery on AC power counts as charged. The layout is chosen at lock time and
-  checked again on every setting or Low Power change, on `IOPSNotificationCreateRunLoopSource`
-  power notifications, and by a 30 s poll, while locked.
-- **Card.** 520 x 300 pt rounded card with a blur material, centred horizontally, its
-  centre 58 % of the screen height down from the top (`LockScreenGeometry.cardFrame`). It
-  holds a live transparent Turntable scene (rig alone, tight framing) with the current
-  cover, spinning while playing, then title, artist and a live progress bar. 30 fps.
-- **Full screen.** The user's scene and framing (`settings.scene`, not transparent), live
-  across the screen, with title, artist and progress bottom left. A layer mask makes a
-  rounded region 360 x 260 pt, centred at the bottom and 40 pt above the edge
-  (`LockScreenGeometry.maskRect`), fully clear with a feathered edge about 40 pt wide, so
-  the macOS user picture and password field stay visible. The top 25 % is darkened with a
-  gradient so the clock stays readable. 60 fps (30 in Low Power Mode, and the two rooms
-  stop animating then, as in §11).
+- **Setting.** `liveLockScreen` (Bool, default on). Menu: one toggle, "Live Lock Screen".
+  Migration, once, when the key is missing: the old `lockScreenMode` maps off to off and
+  every other value to on; without it, the old `lockScreenEnabled` toggle maps false to
+  off, anything else to on. The old `lockScreenMode` and `lockScreenBatteryThreshold`
+  keys are then deleted. There is no Card layout, no Auto mode and no battery threshold.
+- **Scene.** Always the full screen layout: the user's scene and framing (`settings.scene`,
+  not transparent), live across the screen, on battery too, with title, artist and
+  progress bottom left. The top 25 % is darkened with a gradient so the clock stays
+  readable.
+- **Frame rate** (`LockScreenPolicy.framesPerSecond`). 60 fps on AC power, 30 fps on
+  battery or in Low Power Mode. Spin does not pause the two rooms in Low Power Mode here:
+  a frozen scene would look broken on a lock screen. The rate is chosen at lock time and
+  checked again on every setting or Low Power change, on
+  `IOPSNotificationCreateRunLoopSource` power notifications, and by a 30 s poll, while locked.
+- **Holes.** One `CALayer` mask on the content view, built as one image
+  (`LockScreenGeometry.maskImage`), is clear inside every hole and opaque elsewhere:
+  1. The password area: 360 x 260 pt, centred at the bottom, 40 pt above the edge
+     (`LockScreenGeometry.maskRect`), corner radius 44, feather 40.
+  2. Windows of other apps (`LockScreenHoles.rects`). While locked, Spin reads
+     `CGWindowListCopyWindowInfo(.optionOnScreenOnly)` and keeps windows that are not
+     owned by Spin's pid, have layer at least `CGShieldingWindowLevel() - 1`, alpha above
+     0.01, touch the overlay's screen, and are smaller than 70 % of the screen in both
+     width and height (this skips loginwindow and full screen shields). This is how the
+     Isle app's music player panel (about 350 x 244 pt, centred, 50 to 72 % down) and its
+     small panels stay visible. CG bounds (top left origin, global) are converted to the
+     content view's coordinates (`contentRect(fromGlobal:screen:)`), padded 12 pt, kept
+     inside the screen, rounded to whole points, with corner radius 22 and feather 24.
+     The scan reads owner pid, layer, bounds and alpha only. It needs no Screen Recording
+     permission and Spin asks for none.
+  3. Schedule (`LockScreenScan`). A scan right after lock, then every 0.5 s for the first
+     5 s, then every 2 s while locked. The mask is rebuilt only when the rounded, sorted
+     rect set changes (`LockScreenHoles.changed`). Scanning stops on unlock.
 - **Cost.** The SCNView and scene exist only while locked: on unlock the view is paused
   (`isPlaying` false, `rendersContinuously` false), the scene is cleared and everything is
   released. The overlay reads `AppEnvironment.shared.store`. Nothing stops Spotify polling
@@ -762,7 +774,7 @@ Owner: app-shell. A `MenuBarExtra` in menu style with an SF Symbol icon.
    `settings.effectiveScene.supportsFraming` is false.
 6. Size submenu (Small, Medium, Large), enabled only in Floating.
 7. "Pin Floating to Desktop" toggle, enabled only in Floating.
-8. Hide Artwork When Paused toggle, then the Lock Screen submenu (§9.7).
+8. Hide Artwork When Paused toggle, then the "Live Lock Screen" toggle (§9.7).
 9. Shown only when relevant: "Rendering paused in Low Power Mode" (disabled), and
    "Allow Spotify Access…" when `store.permissionDenied`, which opens
    `x-apple.systempreferences:com.apple.preference.security?Privacy_Automation`.
@@ -857,8 +869,7 @@ at launch. Views bind to it as an environment object.
 | `displaySize` | `DisplaySize` raw value | `medium` | Window size in transparent mode |
 | `pinToDesktop` | Bool | true | Desktop-level borderless window |
 | `wallpaperDefaultMigrated` | Bool | false | One-time move to wallpaper mode has run |
-| `lockScreenMode` | String | auto | Lock screen overlay: off, card, auto, full (§9.7) |
-| `lockScreenBatteryThreshold` | Int | 50 | Auto shows full screen from this battery percentage on AC power: 25, 50, 75 or 100 |
+| `liveLockScreen` | Bool | true | Live lock screen overlay (§9.7). Replaces the old `lockScreenMode` and `lockScreenBatteryThreshold`, which are deleted on first launch |
 | `lockScreenOriginalWallpapers` | written by older versions | empty | The user's own desktop pictures, kept only until they are restored |
 | `hideArtWhenPaused` | Bool | false | Plain sleeve and label while not playing |
 | `recentCoverIDs` | written by playback | empty | Recents stack (§6.3) |
@@ -951,12 +962,14 @@ Run after all packages are merged, from `build/Spin.app`.
 14. Quit and relaunch Spin. Settings and the recents stack are restored.
 15. First launch with no saved settings opens no normal window: the scene is the wallpaper.
 16. Existing install: launch with settings from the older version. Check that the
-    display mode and the Lock Screen mode (Auto, or Off if the old toggle was off) are migrated as the spec says.
-17. With Lock Screen on Auto, on AC power above the threshold, lock the screen. The full
-    scene shows live; skip songs from the keyboard and it follows. The password field
-    stays visible and usable, and the clock is readable.
-18. Unplug the Mac, lock again: the card shows. Plug in while locked: it switches to full
-    screen within 30 s. Try Card only, Full screen always and Off.
+    display mode and the Live Lock Screen toggle (off if the old mode or toggle was off, otherwise on) are migrated as the spec says.
+17. With Live Lock Screen on, lock the screen. The full scene shows live; skip songs from
+    the keyboard and it follows. The password field stays visible and usable, and the
+    clock is readable.
+18. Unplug the Mac, lock again: the same full scene shows at 30 fps. Plug in while locked:
+    it goes to 60 fps within 30 s. Turn the toggle off: the lock screen stays plain.
+    With the Isle app's music player on the lock screen, the panel stays visible and clear,
+    also when it appears a few seconds after the lock.
 19. Unlock: the overlay fades out. Activity Monitor shows Spin's CPU near idle.
 20. Upgrade check: with a still of ours set as the desktop picture and a saved original,
     launch. Your own wallpaper comes back and the old still files are deleted.
