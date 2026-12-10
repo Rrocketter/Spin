@@ -741,6 +741,10 @@ Mode" note. The Turntable scene and transparent mode keep rendering at 30 fps.
 Rendering resumes by itself when Low Power Mode ends or the user picks the Turntable
 scene.
 
+To test this without touching the system setting, launch with the environment
+variable `SPIN_SIMULATE_LOW_POWER=1`. `PowerMonitor.isLowPower` is then true for the
+whole run.
+
 ## 12. Overlay
 
 Owner: overlay. Files: `Sources/Spin/Overlay/`. The root view is

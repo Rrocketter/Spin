@@ -3,11 +3,16 @@ import Combine
 import Foundation
 
 /// Tracks macOS Low Power Mode. Main thread only.
+/// For testing without changing the system setting, launch with the
+/// environment variable `SPIN_SIMULATE_LOW_POWER=1`: `isLowPower` is then true.
 final class PowerMonitor: ObservableObject {
-    @Published private(set) var isLowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @Published private(set) var isLowPower: Bool
     private var observer: NSObjectProtocol?
 
     init() {
+        let simulated = ProcessInfo.processInfo.environment["SPIN_SIMULATE_LOW_POWER"] == "1"
+        isLowPower = simulated || ProcessInfo.processInfo.isLowPowerModeEnabled
+        guard !simulated else { return }
         observer = NotificationCenter.default.addObserver(
             forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main
         ) { [weak self] _ in
