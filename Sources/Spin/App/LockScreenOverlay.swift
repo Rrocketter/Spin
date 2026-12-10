@@ -15,7 +15,6 @@ final class LockScreenPanel: NSPanel {
 /// Title, artist and a live progress bar.
 struct LockScreenInfoView: View {
     @ObservedObject var store: NowPlayingStore
-    var boxed: Bool
 
     var body: some View {
         let track = store.snapshot.track
@@ -36,11 +35,11 @@ struct LockScreenInfoView: View {
             }
         }
         .shadow(color: .black.opacity(0.55), radius: 6, y: 1)
-        .padding(boxed ? 18 : 0)
+        .padding(18)
         .background {
-            if boxed { RoundedRectangle(cornerRadius: 18).fill(.black.opacity(0.45)) }
+            RoundedRectangle(cornerRadius: 18).fill(.black.opacity(0.45))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: boxed ? .bottomLeading : .center)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
     }
 }
 
@@ -103,7 +102,7 @@ final class LockScreenContentView: NSView {
         RunLoop.main.add(timer, forMode: .common)
         progressTimer = timer
 
-        let host = NSHostingView(rootView: LockScreenInfoView(store: env.store, boxed: true))
+        let host = NSHostingView(rootView: LockScreenInfoView(store: env.store))
         host.sceneBridgingOptions = []
         info = host
         addSubview(view)

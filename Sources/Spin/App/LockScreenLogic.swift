@@ -146,6 +146,8 @@ struct ForeignWindow: Equatable {
     var layer: Int
     var alpha: Double
     var bounds: CGRect
+    /// `kCGWindowOwnerName`; empty when the window list does not give one.
+    var ownerName: String = ""
 
     /// Reads one entry of the window list. Nil when a needed key is missing.
     init?(info: [String: Any]) {
@@ -158,9 +160,11 @@ struct ForeignWindow: Equatable {
         self.layer = layer
         alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
         self.bounds = bounds
+        ownerName = info[kCGWindowOwnerName as String] as? String ?? ""
     }
 
-    init(ownerPID: Int32, layer: Int, alpha: Double, bounds: CGRect) {
+    init(ownerPID: Int32, layer: Int, alpha: Double, bounds: CGRect, ownerName: String = "") {
+        self.ownerName = ownerName
         self.ownerPID = ownerPID
         self.layer = layer
         self.alpha = alpha
@@ -176,6 +180,10 @@ enum LockScreenHoles {
     /// Windows this big or bigger (in width or height) are shields, not panels.
     static let maxScreenFraction: CGFloat = 0.7
     static let minimumAlpha = 0.01
+    /// Windows smaller than this (in width or height, points) are cursors or overlays, not panels.
+    static let minimumSide: CGFloat = 80
+    /// System owners whose windows never get a hole (cursor, login window overlays).
+    static let ignoredOwners: Set<String> = ["Window Server", "loginwindow"]
 
     /// Rects in the content view's coordinates for the windows that should stay visible.
     /// `screen` is the overlay's screen in global CG coordinates (top left origin).
@@ -190,6 +198,8 @@ enum LockScreenHoles {
         let local = CGRect(origin: .zero, size: screen.size)
         let result = windows.compactMap { window -> CGRect? in
             guard window.ownerPID != ownPID, window.layer >= shieldingLevel - 1,
+                !ignoredOwners.contains(window.ownerName),
+                window.bounds.width >= minimumSide, window.bounds.height >= minimumSide,
                 window.alpha > minimumAlpha, window.bounds.width > 0, window.bounds.height > 0,
                 window.bounds.width < screen.width * maxScreenFraction,
                 window.bounds.height < screen.height * maxScreenFraction,

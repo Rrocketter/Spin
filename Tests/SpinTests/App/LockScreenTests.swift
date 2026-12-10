@@ -197,6 +197,13 @@ final class LockScreenTests: XCTestCase {
         XCTAssertEqual(result, [CGRect(x: 533, y: 194, width: 374, height: 268)])
     }
 
+    func testIgnoresSystemOwnersAndTinyWindows() {
+        let small = CGRect(x: 100, y: 100, width: 200, height: 120)
+        XCTAssertTrue(rects([ForeignWindow(ownerPID: 99, layer: level, alpha: 1, bounds: small, ownerName: "Window Server")]).isEmpty)
+        XCTAssertTrue(rects([ForeignWindow(ownerPID: 99, layer: level, alpha: 1, bounds: small, ownerName: "loginwindow")]).isEmpty)
+        XCTAssertTrue(rects([window(CGRect(x: 100, y: 100, width: 24, height: 24))]).isEmpty)
+    }
+
     func testConversionHandlesAScreenWithAnOffset() {
         let second = CGRect(x: 1440, y: -200, width: 1920, height: 1080)
         let global = CGRect(x: 1440 + 100, y: -200 + 50, width: 300, height: 200)
