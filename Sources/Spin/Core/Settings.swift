@@ -99,6 +99,8 @@ enum SettingsKey {
     /// Old battery threshold of Auto mode. Removed.
     static let legacyLockScreenBatteryThreshold = "lockScreenBatteryThreshold"
     static let liveLockScreen = "liveLockScreen"
+    /// Hide desktop icons and widgets in Wallpaper mode (spec §9.8). Default on.
+    static let cleanDesktop = "cleanDesktop"
     /// Written by the playback package: album keys of the recents stack.
     static let recentCoverIDs = "recentCoverIDs"
 }
@@ -117,6 +119,9 @@ final class AppSettings: ObservableObject {
     /// Borderless desktop-level window instead of a normal window (spec §9).
     @Published var pinToDesktop: Bool { didSet { defaults.set(pinToDesktop, forKey: SettingsKey.pinToDesktop) } }
     @Published var hideArtWhenPaused: Bool { didSet { defaults.set(hideArtWhenPaused, forKey: SettingsKey.hideArtWhenPaused) } }
+
+    /// Hide desktop icons and widgets while Wallpaper mode runs (spec §9.8).
+    @Published var cleanDesktop: Bool { didSet { defaults.set(cleanDesktop, forKey: SettingsKey.cleanDesktop) } }
 
     /// Live overlay on the lock screen (spec §9.7).
     @Published var lockScreenEnabled: Bool { didSet { defaults.set(lockScreenEnabled, forKey: SettingsKey.liveLockScreen) } }
@@ -156,6 +161,7 @@ final class AppSettings: ObservableObject {
         pinToDesktop = defaults.bool(forKey: SettingsKey.pinToDesktop)
         hideArtWhenPaused = defaults.bool(forKey: SettingsKey.hideArtWhenPaused)
         lockScreenEnabled = Self.migrateLockScreen(defaults)
+        cleanDesktop = (defaults.object(forKey: SettingsKey.cleanDesktop) as? Bool) ?? true
     }
 
     var displayMode: DisplayMode {

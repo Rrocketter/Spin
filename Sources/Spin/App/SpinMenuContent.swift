@@ -44,6 +44,8 @@ struct SpinMenuContent: View {
                     get: { settings.displayMode == mode },
                     set: { _ in settings.displayMode = mode }))
             }
+            Divider()
+            Toggle("Clean Desktop", isOn: $settings.cleanDesktop)
         }
         Menu("Size") {
             ForEach(DisplaySize.allCases) { size in

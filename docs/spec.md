@@ -793,6 +793,39 @@ missing, the overlay stays off and nothing else changes. Files in `Sources/Spin/
   released. The overlay reads `AppEnvironment.shared.store`. Nothing stops Spotify polling
   on lock or when a window is occluded; while locked, Spin also holds a
   `userInitiatedAllowingIdleSystemSleep` activity so App Nap cannot slow the polling.
+### 9.8 Clean Desktop
+
+Owner: app-shell. Files: `CleanDesktopLogic.swift`, `CleanDesktopSystem.swift`.
+
+A "Clean Desktop" toggle in the Display submenu (`settings.cleanDesktop`, default on)
+hides the desktop icons and desktop widgets so the live wallpaper looks clean. It acts
+only in Wallpaper mode: the desktop should be clean when `cleanDesktop` is on and
+`displayMode == .wallpaper`. The files stay on `~/Desktop`; only Finder's drawing of
+them is switched off.
+
+Spin is not sandboxed, so it writes three preferences:
+
+- `com.apple.finder` `CreateDesktop` = false, then `/usr/bin/killall Finder` (Finder relaunches itself).
+- `com.apple.WindowManager` `StandardHideWidgets` = true and `StageManagerHideWidgets` = true.
+
+Writes use `CFPreferencesSetAppValue` and `CFPreferencesAppSynchronize`, checked by a
+read-back. If the read-back differs, `/usr/bin/defaults` runs instead. It is not known
+that WindowManager re-reads its keys while running, so whenever a widget key changes
+Spin runs `/usr/bin/killall WindowManager` (launchd relaunches it). Finder and
+WindowManager restart only when a key they read actually changed, once per change.
+
+Safety, in the same pattern as the lock screen wallpaper:
+
+- Before the first change Spin saves the original values in UserDefaults
+  (`cleanDesktopOriginals`), telling "key absent" apart from a value. It never
+  overwrites that record while a clean state is active.
+- Spin restores exactly, deleting a key that was absent, when it leaves Wallpaper mode,
+  when the toggle goes off, on quit, and at launch when a record exists but the desktop
+  should not be clean (crash recovery). The record is removed after a restore.
+- Mode flips are debounced by 1 second, so quickly switching modes restarts Finder at most once.
+- The pure rules (desired state, record encode/decode, the write diff) and the manager are in
+  `CleanDesktopLogic.swift`. The side effects sit behind `DesktopSystem`, and tests use a fake.
+
 ## 10. Menu bar
 
 Owner: app-shell. A `MenuBarExtra` in menu style with an SF Symbol icon.
@@ -801,7 +834,8 @@ Owner: app-shell. A `MenuBarExtra` in menu style with an SF Symbol icon.
 
 1. Now playing line, disabled: "Title · Artist", or "Nothing playing".
 2. Play/Pause, Next, Previous. They call `store.perform`.
-3. Display: Wallpaper, Window, Floating, with a check mark on `settings.displayMode`.
+3. Display: Wallpaper, Window, Floating, with a check mark on `settings.displayMode`,
+   then a divider and the "Clean Desktop" toggle (§9.8).
 4. Scene: Listening Room, After Hours, Turntable, with a check mark on
    `settings.scene` when transparent mode is off. Choosing one calls
    `settings.select(scene:)`, which also leaves transparent mode.

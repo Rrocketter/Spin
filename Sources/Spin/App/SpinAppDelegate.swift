@@ -4,6 +4,7 @@ import AppKit
 final class SpinAppDelegate: NSObject, NSApplicationDelegate {
     let windowController = SpinWindowController()
     private let lockScreen = LockScreenCoordinator()
+    private let cleanDesktop = CleanDesktopCoordinator()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -14,10 +15,12 @@ final class SpinAppDelegate: NSObject, NSApplicationDelegate {
         AppEnvironment.shared.start()
         windowController.start()
         lockScreen.start()
+        cleanDesktop.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         lockScreen.stop()
+        cleanDesktop.stop()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

@@ -40,7 +40,7 @@ Run the tests with `swift test`.
 Spin lives in the menu bar and has no Dock icon. In Window mode, closing the window keeps Spin running and "Show Window" brings it back. Pick Display > Window to get a normal window. The menu has these items:
 
 - The current track, then Play/Pause, Next and Previous.
-- Display: Wallpaper (the default), Window or Floating.
+- Display: Wallpaper (the default), Window or Floating, plus the Clean Desktop toggle.
 - Scene: Listening Room, After Hours or Turntable.
 - Framing: Wide, Mid or Close for the two rooms.
 - Floating mode puts the turntable over your wallpaper with no backdrop, with a size choice (Small, Medium, Large) and "Pin Floating to Desktop".
@@ -52,6 +52,10 @@ Spin lives in the menu bar and has no Dock icon. In Window mode, closing the win
 Spin starts as a live wallpaper, so no window opens at launch. The mouse cannot reach a wallpaper, so use Play/Pause, Next and Previous in the menu.
 
 Hovering over the window shows play, pause, next and previous controls and a progress bar with the track and artist. When Low Power Mode is on, the two rooms stop animating and only follow track changes.
+
+### Clean Desktop
+
+In Wallpaper mode, Clean Desktop (Display menu, on by default) hides your desktop icons and desktop widgets so the live wallpaper looks clean. Your files stay in `~/Desktop`; they are only not drawn. Spin sets Finder's `CreateDesktop` to false and the WindowManager widget-hiding keys to true, and restarts Finder and WindowManager once when a value changes (windows in Finder may flicker). It saves your original values first and puts them back when you leave Wallpaper mode, turn the toggle off, quit Spin, or at the next launch if Spin crashed. Switching modes is debounced by a second.
 
 ### Lock screen
 
