@@ -88,6 +88,8 @@ final class LockScreenCoordinator {
         // Signals that often come before a lock: render a pending still at once.
         let flushNames: [(NotificationCenter, Notification.Name)] = [
             (center, Notification.Name("com.apple.screensaver.didstart")),
+            (center, Notification.Name("com.apple.screenIsLocked")),
+            (workspace.notificationCenter, NSWorkspace.sessionDidResignActiveNotification),
             (workspace.notificationCenter, NSWorkspace.screensDidSleepNotification),
             (workspace.notificationCenter, NSWorkspace.willSleepNotification),
         ]
@@ -117,6 +119,8 @@ final class LockScreenCoordinator {
     private func screenLocked() {
         guard !locked else { return }
         locked = true
+        // A manual lock: render a still that is waiting for its debounce now.
+        flushPendingStill()
         // A render that gave up is tried again on the next lock.
         if renderGaveUp, env.settings.lockScreenEnabled {
             renderGaveUp = false

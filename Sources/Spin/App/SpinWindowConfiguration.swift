@@ -111,6 +111,8 @@ struct SpinCoverWindow: Equatable {
     var layer: Int
     var alpha: Double
     var ownerPID: Int32
+    /// False for overlay, accessory and background apps (transparent panels, tilers). Their windows may show the wallpaper through.
+    var ownerIsRegularApp = true
 }
 
 /// Pure coverage rule: is the Spin window hidden by other apps' windows?
@@ -120,10 +122,11 @@ enum SpinCoverage {
     static let gridColumns = 48
     static let gridRows = 30
 
-    /// Windows that can hide the scene: layer 0, alpha 0.95 or more, not ours.
+    /// Windows that can hide the scene: layer 0, alpha 0.95 or more, not ours, from a regular app.
+    /// Limit: the window list has no content opacity, so a transparent terminal (regular app, alpha 1) still counts.
     static func covering(_ windows: [SpinCoverWindow], ownPID: Int32) -> [CGRect] {
         windows
-            .filter { $0.layer == 0 && $0.alpha >= minimumAlpha && $0.ownerPID != ownPID }
+            .filter { $0.layer == 0 && $0.alpha >= minimumAlpha && $0.ownerPID != ownPID && $0.ownerIsRegularApp }
             .map(\.bounds)
     }
 

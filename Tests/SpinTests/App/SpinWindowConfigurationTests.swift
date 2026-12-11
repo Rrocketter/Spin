@@ -170,6 +170,12 @@ final class SpinCoverageTests: XCTestCase {
         SpinCoverWindow(bounds: rect, layer: layer, alpha: alpha, ownerPID: pid)
     }
 
+    func testNonRegularAppWindowDoesNotCover() {
+        var overlay = window(area)
+        overlay.ownerIsRegularApp = false
+        XCTAssertFalse(SpinCoverage.isCovered(area: area, windows: [overlay], ownPID: 1))
+    }
+
     func testMeasuredLayoutIsCovered() {
         XCTAssertTrue(SpinCoverage.isCovered(area: area, windows: [window(area)], ownPID: 1))
     }

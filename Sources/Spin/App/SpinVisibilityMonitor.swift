@@ -127,15 +127,17 @@ final class SpinVisibilityMonitor {
 
     private func schedulePoll() {
         pollTimer?.invalidate()
-        let interval: TimeInterval = covered ? 1 : 2
+        // Away: no coverage work. A slow tick only re-checks the away flags.
+        let interval: TimeInterval = isAway ? 10 : (covered ? 1 : 2)
         let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in self?.poll() }
-        timer.tolerance = covered ? 0.2 : 0.5
+        timer.tolerance = isAway ? 2 : (covered ? 0.2 : 0.5)
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
     }
 
     private func poll() {
         defer { schedulePoll() }
+        if isAway { healMissedWake() }
         guard isAway == false, let window else { return }
         guard window.isVisible, let area = Self.cgArea(of: window) else {
             apply(covered: false)
@@ -146,6 +148,18 @@ final class SpinVisibilityMonitor {
             [.optionOnScreenAboveWindow, .excludeDesktopElements], CGWindowID(window.windowNumber)) as? [[String: Any]] ?? []
         let windows = list.compactMap(Self.coverWindow(from:))
         apply(covered: SpinCoverage.isCovered(area: area, windows: windows, ownPID: ownPID))
+    }
+
+    /// A missed wake, unlock or resume event must not leave the scene frozen: re-read the real state.
+    private func healMissedWake() {
+        var changed = false
+        if displayAsleep, CGDisplayIsAsleep(CGMainDisplayID()) == 0 { displayAsleep = false; changed = true }
+        if sessionInactive || locked,
+           let info = CGSessionCopyCurrentDictionary() as? [String: Any] {
+            if sessionInactive, (info["kCGSSessionOnConsoleKey"] as? Bool) == true { sessionInactive = false; changed = true }
+            if locked, (info["CGSSessionScreenIsLocked"] as? Bool) != true { locked = false; changed = true }
+        }
+        if changed { evaluate() }
     }
 
     private func apply(covered isCovered: Bool) {
@@ -170,17 +184,22 @@ final class SpinVisibilityMonitor {
     private static func coverWindow(from info: [String: Any]) -> SpinCoverWindow? {
         guard let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
               let bounds = CGRect(dictionaryRepresentation: boundsDict) else { return nil }
+        let pid = Int32((info[kCGWindowOwnerPID as String] as? NSNumber)?.intValue ?? 0)
         return SpinCoverWindow(
             bounds: bounds,
             layer: info[kCGWindowLayer as String] as? Int ?? 0,
             alpha: (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1,
-            ownerPID: Int32((info[kCGWindowOwnerPID as String] as? NSNumber)?.intValue ?? 0))
+            ownerPID: pid,
+            ownerIsRegularApp: NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular)
     }
 
     /// The window frame clipped to its screen's visible frame, in global display
     /// coordinates (top left origin).
     private static func cgArea(of window: NSWindow) -> CGRect? {
         guard let screen = window.screen ?? NSScreen.main, let primary = NSScreen.screens.first else { return nil }
+        // A window on more than one display is only partly measured here: fail open (live).
+        let touching = NSScreen.screens.filter { $0.frame.intersects(window.frame) && !$0.frame.intersection(window.frame).isEmpty }
+        if touching.count > 1 { return nil }
         let clipped = window.frame.intersection(screen.visibleFrame)
         guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return nil }
         return CGRect(
