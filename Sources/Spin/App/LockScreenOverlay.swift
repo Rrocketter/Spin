@@ -165,9 +165,17 @@ final class LockScreenContentView: NSView {
         info?.frame = CGRect(x: 24, y: 24, width: min(420, max(0, bounds.width - 48)), height: 130)
         applyMask()
         if scnView.bounds.width > 0, scnView.bounds.height > 0 {
-            spinScene?.viewportDidChange(aspect: scnView.bounds.width / scnView.bounds.height)
+            let aspect = scnView.bounds.width / scnView.bounds.height
+            if aspect != lastLayoutAspect {
+                lastLayoutAspect = aspect
+                spinScene?.viewportDidChange(aspect: aspect)
+                // A paused (idle) view would keep a frame at the old aspect: render it again.
+                beginAnimating()
+                updateRenderingState()
+            }
         }
     }
+    private var lastLayoutAspect: CGFloat = 0
 
     /// One layer mask: the password area and every other window are clear.
     private func applyMask() {
