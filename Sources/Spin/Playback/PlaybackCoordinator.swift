@@ -58,6 +58,11 @@ final class PlaybackCoordinator: PlaybackCommandHandler {
         bridge.start()
     }
 
+    /// False while no Spin surface can be seen; Spotify polling then slows down.
+    func setObserved(_ value: Bool) {
+        bridge.setObserved(value)
+    }
+
     /// Stop timers and observers.
     func stop() {
         guard started else { return }

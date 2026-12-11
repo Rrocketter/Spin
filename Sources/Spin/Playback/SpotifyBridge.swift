@@ -103,9 +103,21 @@ final class SpotifyBridge {
 
     // MARK: Scheduling
 
+    /// False while no Spin surface can be seen: the poll slows to 10 s. The
+    /// PlaybackStateChanged notification still triggers a poll at once.
+    private(set) var isObserved = true
+
+    func setObserved(_ value: Bool) {
+        guard value != isObserved else { return }
+        isObserved = value
+        guard started else { return }
+        if value { pollNow() } else { scheduleNext() }
+    }
+
     private var interval: TimeInterval {
         if denied { return 10 }
         if notRunning { return now() < fastRecheckUntil ? 1 : 5 }
+        if !isObserved { return 10 }
         return slowMode ? 3 : 1
     }
 
@@ -113,6 +125,7 @@ final class SpotifyBridge {
         timer?.invalidate()
         guard started else { return }
         let next = Timer(timeInterval: interval, repeats: false) { [weak self] _ in self?.pollNow() }
+        next.tolerance = interval / 10
         RunLoop.main.add(next, forMode: .common)
         timer = next
     }

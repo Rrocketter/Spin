@@ -43,8 +43,38 @@ enum RenderPolicy {
         lowPower && scene.pausesInLowPowerMode
     }
 
-    static func preferredFramesPerSecond(lowPower: Bool) -> Int {
-        lowPower ? 30 : 60
+    /// How long after an animated change the scene keeps rendering. Covers the
+    /// longest one-off motion (spin-down 1.8 s, tonearm return 1.6 s).
+    static let settleTime: TimeInterval = 2.5
+
+    /// Frame rate for a running scene. Wallpaper mode shows 30 fps by policy,
+    /// except in Close framing (the label is large) and just after a change.
+    static func preferredFramesPerSecond(
+        lowPower: Bool, wallpaper: Bool = false, framing: Framing = .mid, animating: Bool = false
+    ) -> Int {
+        if lowPower { return 30 }
+        if wallpaper && framing != .close && !animating { return 30 }
+        return 60
+    }
+}
+
+/// True while a person can see a Spin surface: the main window is live, or the
+/// lock overlay shows. Written by the app shell only. Deliberately not merged
+/// into `AppEnvironment.changes`.
+final class PresenceState {
+    private(set) var isObserved = true
+    private var mainLive = true
+    private var lockOverlayLive = false
+    var onChange: ((Bool) -> Void)?
+
+    func setMainLive(_ value: Bool) { mainLive = value; update() }
+    func setLockOverlayLive(_ value: Bool) { lockOverlayLive = value; update() }
+
+    private func update() {
+        let observed = mainLive || lockOverlayLive
+        guard observed != isObserved else { return }
+        isObserved = observed
+        onChange?(observed)
     }
 }
 
@@ -59,6 +89,7 @@ final class AppEnvironment {
     let store: NowPlayingStore
     let power: PowerMonitor
     let interaction: InteractionState
+    let presence = PresenceState()
     private(set) var playback: PlaybackCoordinator?
 
     init(defaults: UserDefaults = .standard) {
@@ -72,6 +103,8 @@ final class AppEnvironment {
     func start() {
         guard playback == nil else { return }
         let coordinator = PlaybackCoordinator(store: store)
+        coordinator.setObserved(presence.isObserved)
+        presence.onChange = { [weak coordinator] in coordinator?.setObserved($0) }
         store.commandHandler = coordinator
         playback = coordinator
         coordinator.start()

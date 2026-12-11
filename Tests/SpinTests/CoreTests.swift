@@ -91,6 +91,10 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(RenderPolicy.isPaused(scene: .afterHours, lowPower: true))
         XCTAssertFalse(RenderPolicy.isPaused(scene: .turntable, lowPower: true))
         XCTAssertFalse(RenderPolicy.isPaused(scene: .listeningRoom, lowPower: false))
+        XCTAssertEqual(RenderPolicy.settleTime, 2.5)
+        XCTAssertEqual(RenderPolicy.preferredFramesPerSecond(lowPower: false), 60)
+        XCTAssertEqual(RenderPolicy.preferredFramesPerSecond(lowPower: true), 30)
+        XCTAssertEqual(RenderPolicy.preferredFramesPerSecond(lowPower: false, wallpaper: true, framing: .mid, animating: false), 30)
         XCTAssertEqual(RigMetrics.platterRadiansPerSecond, 3.4907, accuracy: 0.0001)
     }
 

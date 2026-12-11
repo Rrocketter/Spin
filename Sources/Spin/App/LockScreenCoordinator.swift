@@ -110,6 +110,7 @@ final class LockScreenCoordinator {
     private func startLockedWork() {
         guard locked, !lockedWorkActive else { return }
         lockedWorkActive = true
+        env.presence.setLockOverlayLive(true)
         power = Self.readPower()
         startPowerWatch()
         lockedAt = Date()
@@ -126,6 +127,7 @@ final class LockScreenCoordinator {
     private func stopLockedWork() {
         guard lockedWorkActive else { return }
         lockedWorkActive = false
+        env.presence.setLockOverlayLive(false)
         stopPowerWatch()
         stopScanning()
         if !lockLogged { logLock() }

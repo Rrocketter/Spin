@@ -105,6 +105,58 @@ enum SpinWindowGeometry {
     }
 }
 
+/// One on-screen window as the window list reports it.
+struct SpinCoverWindow: Equatable {
+    var bounds: CGRect
+    var layer: Int
+    var alpha: Double
+    var ownerPID: Int32
+}
+
+/// Pure coverage rule: is the Spin window hidden by other apps' windows?
+enum SpinCoverage {
+    static let hiddenFraction = 0.98
+    static let minimumAlpha = 0.95
+    static let gridColumns = 48
+    static let gridRows = 30
+
+    /// Windows that can hide the scene: layer 0, alpha 0.95 or more, not ours.
+    static func covering(_ windows: [SpinCoverWindow], ownPID: Int32) -> [CGRect] {
+        windows
+            .filter { $0.layer == 0 && $0.alpha >= minimumAlpha && $0.ownerPID != ownPID }
+            .map(\.bounds)
+    }
+
+    /// Share of `area` under the union of `rects`, sampled on a grid of cell centres.
+    static func fraction(of area: CGRect, coveredBy rects: [CGRect]) -> Double {
+        guard area.width > 0, area.height > 0, !rects.isEmpty else { return 0 }
+        var covered = 0
+        for row in 0..<gridRows {
+            let y = area.minY + (Double(row) + 0.5) / Double(gridRows) * area.height
+            for column in 0..<gridColumns {
+                let x = area.minX + (Double(column) + 0.5) / Double(gridColumns) * area.width
+                let point = CGPoint(x: x, y: y)
+                if rects.contains(where: { $0.contains(point) }) { covered += 1 }
+            }
+        }
+        return Double(covered) / Double(gridColumns * gridRows)
+    }
+
+    static func isCovered(area: CGRect, windows: [SpinCoverWindow], ownPID: Int32) -> Bool {
+        fraction(of: area, coveredBy: covering(windows, ownPID: ownPID)) >= hiddenFraction
+    }
+
+    /// Two covered polls in a row switch to covered; the first uncovered poll switches back.
+    static func nextCoveredState(current: Bool, coveredPolls: Int, covered: Bool) -> (state: Bool, coveredPolls: Int) {
+        guard covered else { return (false, 0) }
+        let polls = coveredPolls + 1
+        return (current || polls >= 2, polls)
+    }
+}
+
+/// Whether anybody can see the scene, apart from window occlusion.
+enum SpinPresence: Equatable { case live, covered, away }
+
 /// Decides how the SCNView renders (spec §9.6 step 3).
 struct SpinRenderState: Equatable {
     /// True: scene paused, view not playing, no continuous rendering.
@@ -114,9 +166,20 @@ struct SpinRenderState: Equatable {
     /// - policyPaused: `AppEnvironment.isRenderingPaused`.
     /// - windowVisible: false when the window is hidden, miniaturised or fully occluded.
     /// - transitioning: a scene fade is running and needs frames.
-    static func decide(policyPaused: Bool, windowVisible: Bool, transitioning: Bool, lowPower: Bool) -> SpinRenderState {
-        let paused = (policyPaused || !windowVisible) && !transitioning
-        return SpinRenderState(isPaused: paused, framesPerSecond: RenderPolicy.preferredFramesPerSecond(lowPower: lowPower))
+    /// - spinning: the record turns (`SceneInput.isSpinning`).
+    /// - animating: an animated change happened within `RenderPolicy.settleTime`.
+    /// A settled idle scene (not spinning, nothing animating) is paused.
+    static func decide(
+        policyPaused: Bool, windowVisible: Bool, transitioning: Bool, lowPower: Bool,
+        spinning: Bool = true, animating: Bool = false,
+        wallpaper: Bool = false, framing: Framing = .mid
+    ) -> SpinRenderState {
+        let idle = !(spinning || animating)
+        let paused = (policyPaused || !windowVisible || idle) && !transitioning
+        return SpinRenderState(
+            isPaused: paused,
+            framesPerSecond: RenderPolicy.preferredFramesPerSecond(
+                lowPower: lowPower, wallpaper: wallpaper, framing: framing, animating: animating))
     }
 
     /// Scenes animate their changes only while rendering runs by policy.

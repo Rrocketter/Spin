@@ -46,6 +46,12 @@ final class SpinSceneHostView: NSView {
     private var progressTimer: Timer?
     private var trackingArea: NSTrackingArea?
     private var windowVisible = true
+    private var occlusionVisible = true
+    private var presence: SpinPresence = .live
+    private let visibilityMonitor = SpinVisibilityMonitor()
+    private var animatingUntil = Date.distantPast
+    private var settleTimer: Timer?
+    private var lastAspect: CGFloat = 0
     private var lastInput: SceneInput?
     private var lastRenderPaused: Bool?
 
@@ -89,6 +95,7 @@ final class SpinSceneHostView: NSView {
 
     deinit {
         progressTimer?.invalidate()
+        settleTimer?.invalidate()
         windowObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
@@ -101,8 +108,13 @@ final class SpinSceneHostView: NSView {
             .sink { [weak self] in self?.handleChange() }
             .store(in: &cancellables)
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.progressTick() }
+        timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)
         progressTimer = timer
+        visibilityMonitor.onChange = { [weak self] value in
+            self?.presence = value
+            self?.windowVisibilityChanged()
+        }
         handleChange()
     }
 
@@ -139,7 +151,12 @@ final class SpinSceneHostView: NSView {
 
     private func notifyViewport() {
         guard bounds.width > 0, bounds.height > 0, let kind = presentedKind else { return }
-        scenes[kind]?.viewportDidChange(aspect: bounds.width / bounds.height)
+        let aspect = bounds.width / bounds.height
+        if abs(aspect - lastAspect) > 0.0001 {
+            lastAspect = aspect
+            beginAnimating()
+        }
+        scenes[kind]?.viewportDidChange(aspect: aspect)
         requestStillRedrawIfNeeded()
     }
 
@@ -181,10 +198,15 @@ final class SpinSceneHostView: NSView {
         windowObservers.forEach(NotificationCenter.default.removeObserver)
         windowObservers = []
         guard let window else {
+            visibilityMonitor.stop()
+            presence = .live
+            occlusionVisible = false
             windowVisible = false
+            env.presence.setMainLive(false)
             updateRenderingState()
             return
         }
+        visibilityMonitor.start(window: window)
         let center = NotificationCenter.default
         let names: [Notification.Name] = [
             NSWindow.didChangeOcclusionStateNotification,
@@ -202,14 +224,19 @@ final class SpinSceneHostView: NSView {
 
     /// Call after ordering the window in or out.
     func windowVisibilityChanged() {
-        let visible: Bool
         if let window {
-            visible = window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+            occlusionVisible = window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
         } else {
-            visible = false
+            occlusionVisible = false
         }
+        // Occlusion stays "visible" for a desktop-level window that other apps cover,
+        // so the visibility monitor decides the rest (spec §9.6).
+        let visible = occlusionVisible && presence == .live
+        env.presence.setMainLive(visible)
         guard visible != windowVisible else { return }
         windowVisible = visible
+        // Frames resume with the catch-up motion; the settle timer pauses them again.
+        if visible { beginAnimating() }
         updateRenderingState()
         if visible { applyCurrentInput() }
     }
@@ -222,6 +249,12 @@ final class SpinSceneHostView: NSView {
         let kind = env.settings.effectiveScene
         let sceneChanged = kind != presentedKind
         let previousInput = lastInput
+        let newInput = env.sceneInput()
+        if sceneChanged || previousInput.map({ Self.differsBeyondProgress($0, newInput) }) ?? true {
+            // Unpause before the apply so its animation can run (spec §9.6).
+            beginAnimating()
+            updateRenderingState()
+        }
         if sceneChanged {
             present(kind)
         } else {
@@ -233,6 +266,26 @@ final class SpinSceneHostView: NSView {
         if sceneChanged || lastInput != previousInput || lastRenderPaused != wasPaused {
             requestStillRedrawIfNeeded()
         }
+    }
+
+    private static func differsBeyondProgress(_ a: SceneInput, _ b: SceneInput) -> Bool {
+        var a = a, b = b
+        a.progress = 0
+        b.progress = 0
+        return a != b
+    }
+
+    /// Keep rendering for `RenderPolicy.settleTime` so an animated change can finish.
+    private func beginAnimating() {
+        animatingUntil = Date().addingTimeInterval(RenderPolicy.settleTime)
+        settleTimer?.invalidate()
+        let timer = Timer(timeInterval: RenderPolicy.settleTime + 0.05, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.updateRenderingState()
+            self.requestStillRedrawIfNeeded()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        settleTimer = timer
     }
 
     private func progressTick() {
@@ -296,7 +349,10 @@ final class SpinSceneHostView: NSView {
     private func currentRenderState() -> SpinRenderState {
         SpinRenderState.decide(
             policyPaused: policyPaused, windowVisible: windowVisible,
-            transitioning: transitionDepth > 0, lowPower: env.power.isLowPower)
+            transitioning: transitionDepth > 0, lowPower: env.power.isLowPower,
+            spinning: lastInput?.isSpinning ?? env.sceneInput().isSpinning,
+            animating: Date() < animatingUntil,
+            wallpaper: env.settings.displayMode == .wallpaper, framing: env.settings.effectiveFraming)
     }
 
     private func updateRenderingState() {

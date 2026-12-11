@@ -114,6 +114,90 @@ final class SpinRenderStateTests: XCTestCase {
     }
 }
 
+final class SpinRenderStateIdleTests: XCTestCase {
+    private func decide(
+        spinning: Bool, animating: Bool = false, transitioning: Bool = false, visible: Bool = true,
+        lowPower: Bool = false, wallpaper: Bool = false, framing: Framing = .mid
+    ) -> SpinRenderState {
+        SpinRenderState.decide(
+            policyPaused: false, windowVisible: visible, transitioning: transitioning, lowPower: lowPower,
+            spinning: spinning, animating: animating, wallpaper: wallpaper, framing: framing)
+    }
+
+    func testSpinningRenders() {
+        XCTAssertFalse(decide(spinning: true).isPaused)
+    }
+
+    func testSettledIdlePauses() {
+        XCTAssertTrue(decide(spinning: false).isPaused)
+    }
+
+    func testIdleInsideDeadlineRenders() {
+        XCTAssertFalse(decide(spinning: false, animating: true).isPaused)
+    }
+
+    func testIdleDuringTransitionRenders() {
+        XCTAssertFalse(decide(spinning: false, transitioning: true).isPaused)
+    }
+
+    func testHiddenStaysPausedEvenWhenAnimating() {
+        XCTAssertTrue(decide(spinning: true, animating: true, visible: false).isPaused)
+    }
+
+    func testFramesPerSecond() {
+        XCTAssertEqual(decide(spinning: true, wallpaper: true, framing: .wide).framesPerSecond, 30)
+        XCTAssertEqual(decide(spinning: true, wallpaper: true, framing: .mid).framesPerSecond, 30)
+        XCTAssertEqual(decide(spinning: true, wallpaper: true, framing: .close).framesPerSecond, 60)
+        XCTAssertEqual(decide(spinning: true, animating: true, wallpaper: true, framing: .mid).framesPerSecond, 60)
+        XCTAssertEqual(decide(spinning: true, wallpaper: false, framing: .mid).framesPerSecond, 60)
+        XCTAssertEqual(decide(spinning: true, lowPower: true, wallpaper: false, framing: .close).framesPerSecond, 30)
+        XCTAssertEqual(decide(spinning: true, animating: true, lowPower: true).framesPerSecond, 30)
+    }
+}
+
+final class SpinCoverageTests: XCTestCase {
+    private let area = CGRect(x: 0, y: 33, width: 1728, height: 1084)
+    private func window(_ rect: CGRect, layer: Int = 0, alpha: Double = 1, pid: Int32 = 10) -> SpinCoverWindow {
+        SpinCoverWindow(bounds: rect, layer: layer, alpha: alpha, ownerPID: pid)
+    }
+
+    func testMeasuredLayoutIsCovered() {
+        XCTAssertTrue(SpinCoverage.isCovered(area: area, windows: [window(area)], ownPID: 1))
+    }
+
+    func testTwoHalvesAreCovered() {
+        let left = CGRect(x: 0, y: 33, width: 864, height: 1084)
+        let right = CGRect(x: 864, y: 33, width: 864, height: 1084)
+        XCTAssertTrue(SpinCoverage.isCovered(area: area, windows: [window(left), window(right)], ownPID: 1))
+    }
+
+    func testEightyPercentIsNotCovered() {
+        let part = CGRect(x: 0, y: 33, width: 1728 * 0.8, height: 1084)
+        XCTAssertFalse(SpinCoverage.isCovered(area: area, windows: [window(part)], ownPID: 1))
+    }
+
+    func testTranslucentOtherLayerAndOwnWindowsDoNotCount() {
+        XCTAssertFalse(SpinCoverage.isCovered(area: area, windows: [window(area, alpha: 0.5)], ownPID: 1))
+        XCTAssertFalse(SpinCoverage.isCovered(area: area, windows: [window(area, layer: 3)], ownPID: 1))
+        XCTAssertFalse(SpinCoverage.isCovered(area: area, windows: [window(area, pid: 1)], ownPID: 1))
+    }
+
+    func testEmptyListFailsOpen() {
+        XCTAssertFalse(SpinCoverage.isCovered(area: area, windows: [], ownPID: 1))
+        XCTAssertFalse(SpinCoverage.isCovered(area: .zero, windows: [window(area)], ownPID: 1))
+    }
+
+    func testCoveredNeedsTwoPollsAndClearsAtOnce() {
+        var state = SpinCoverage.nextCoveredState(current: false, coveredPolls: 0, covered: true)
+        XCTAssertFalse(state.state)
+        state = SpinCoverage.nextCoveredState(current: state.state, coveredPolls: state.coveredPolls, covered: true)
+        XCTAssertTrue(state.state)
+        state = SpinCoverage.nextCoveredState(current: true, coveredPolls: 2, covered: false)
+        XCTAssertFalse(state.state)
+        XCTAssertEqual(state.coveredPolls, 0)
+    }
+}
+
 final class AppLaunchAtLoginTests: XCTestCase {
     func testActions() {
         XCTAssertEqual(AppLaunchAtLogin.action(turnOn: true, status: .notRegistered), .register)
