@@ -1,4 +1,4 @@
-// PACKAGE: playback. Feeds NowPlayingStore from Spotify, Apple Music or the standalone player.
+// Feeds NowPlayingStore from Spotify, Apple Music or the standalone player.
 import Foundation
 
 /// Feeds `NowPlayingStore` from the chosen player app (spec 5.7) and from the built-in

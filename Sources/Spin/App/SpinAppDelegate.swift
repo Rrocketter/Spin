@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. App delegate: accessory policy, windows, no quit on last close.
+// App delegate: accessory policy, windows, no quit on last close.
 import AppKit
 
 final class SpinAppDelegate: NSObject, NSApplicationDelegate {

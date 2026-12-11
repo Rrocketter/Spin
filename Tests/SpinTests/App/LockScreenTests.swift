@@ -467,7 +467,7 @@ final class LockScreenTests: XCTestCase {
 
     func testWindowLogLine() {
         let window = ForeignWindow(
-            ownerPID: 9, layer: 2147483627, alpha: 1, bounds: CGRect(x: 10, y: 20, width: 350, height: 244), ownerName: "Isle")
-        XCTAssertEqual(window.logDescription, "Isle layer=2147483627 bounds=10,20 350x244")
+            ownerPID: 9, layer: 2147483627, alpha: 1, bounds: CGRect(x: 10, y: 20, width: 350, height: 244), ownerName: "Widget")
+        XCTAssertEqual(window.logDescription, "Widget layer=2147483627 bounds=10,20 350x244")
     }
 }

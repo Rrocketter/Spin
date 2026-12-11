@@ -1,4 +1,4 @@
-// PACKAGE: listening-room. One camera, three framings, moved by SCNAction only.
+// One camera, three framings, moved by SCNAction only.
 import AppKit
 import SceneKit
 

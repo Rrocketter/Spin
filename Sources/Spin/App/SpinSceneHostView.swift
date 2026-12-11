@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. The scene host (spec §9.6): an SCNView with the SwiftUI
+// The scene host (spec §9.6): an SCNView with the SwiftUI
 // overlay above it, the scene lifecycle and the update loop.
 import AppKit
 import Combine

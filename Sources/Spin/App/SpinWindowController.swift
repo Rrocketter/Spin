@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. Owns the one window and rebuilds it when the mode
+// Owns the one window and rebuilds it when the mode
 // (transparent, pinToDesktop) changes. The scene host view is reused (spec §9.1).
 import AppKit
 import Combine

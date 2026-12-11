@@ -1,4 +1,4 @@
-// PACKAGE: playback. Pure parsing of the Spotify AppleScript results (spec 5.3).
+// Pure parsing of the Spotify AppleScript results (spec 5.3).
 import Foundation
 
 /// One decoded script result. `track` is only set by the full read.

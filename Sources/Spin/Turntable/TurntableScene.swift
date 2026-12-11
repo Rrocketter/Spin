@@ -1,4 +1,4 @@
-// PACKAGE: turntable. Studio scene and transparent mode (spec 8.3).
+// Studio scene and transparent mode (spec 8.3).
 import AppKit
 import SceneKit
 

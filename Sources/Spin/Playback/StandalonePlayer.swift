@@ -1,4 +1,4 @@
-// PACKAGE: playback. Built-in record player used when Spotify is not the source (spec 7.1).
+// Built-in record player used when Spotify is not the source (spec 7.1).
 import Foundation
 
 /// A small state machine over `BuiltInArtwork` records. Main thread only.

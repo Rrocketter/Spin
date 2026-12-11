@@ -1,4 +1,4 @@
-// PACKAGE: turntable. Studio sweep geometry and lights for `TurntableScene`.
+// Studio sweep geometry and lights for `TurntableScene`.
 import AppKit
 import SceneKit
 

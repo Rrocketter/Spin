@@ -1,4 +1,4 @@
-// PACKAGE: turntable. The shared hero model: turntable, now-playing sleeve, recents stack.
+// The shared hero model: turntable, now-playing sleeve, recents stack.
 import AppKit
 import SceneKit
 

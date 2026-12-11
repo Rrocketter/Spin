@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. Pure rules for the live lock screen overlay (spec §9.7):
+// Pure rules for the live lock screen overlay (spec §9.7):
 // the frame rate, the clear holes (the password area and other apps' lock screen
 // windows), the scan schedule, the hidden debug knobs, and the bookkeeping that lets
 // us put the user's own wallpaper back after the matching still replaced it.

@@ -1,4 +1,4 @@
-// PACKAGE: turntable. The tonearm: geometry, rest/lift poses and the yaw maths.
+// The tonearm: geometry, rest/lift poses and the yaw maths.
 import AppKit
 import SceneKit
 

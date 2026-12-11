@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. The live lock screen overlay (spec §9.7): a window that is
+// The live lock screen overlay (spec §9.7): a window that is
 // never key, never main and ignores the mouse, a content view with the full
 // screen scene and its mask, and the SwiftUI text block. Main thread only.
 import AppKit

@@ -1,7 +1,6 @@
 # Spin: design specification
 
-Status: builder-ready. The shared skeleton described here already exists and compiles.
-Every section number is stable; package briefs refer to them.
+Every section number is stable; other documents refer to them.
 
 ## 1. Intent
 
@@ -55,7 +54,7 @@ through. Packages are defined in §14.
 
 Everything is one SwiftPM executable target, `Spin`. Code is split by directory, and
 each directory has exactly one owner (§14). Shared types live in `Sources/Spin/Core`
-and in `Sources/Spin/main.swift`, which only the architect edits.
+and in `Sources/Spin/main.swift`, which only the core maintainers edit.
 
 ```
 Spotify.app ──AppleScript──▶ PlaybackCoordinator ──▶ NowPlayingStore ◀── overlay, menu
@@ -174,7 +173,7 @@ Optional flags: `--run` opens the app after building; `--install` copies it to
 ### 4.5 Snapshot tool
 
 `Core/SnapshotTool.swift` renders any scene to a PNG without opening a window. Scene
-builders use it to look at their work, and it is the acceptance check for alpha in
+it is used to look at scene work, and it is the acceptance check for alpha in
 transparent mode.
 
 ```
@@ -252,7 +251,7 @@ launch it again.
 
 ### 5.2 Polling
 
-Measured on this machine (Spotify 1.3.13): each property read is a separate Apple
+Measured with Spotify 1.3.13: each property read is a separate Apple
 event of about 8 to 10 ms. A full read of eight values takes 75 to 90 ms; a three-value
 read takes about 30 ms; the first execution of a script takes about 250 ms. Therefore
 polling is two-tier.
@@ -532,7 +531,7 @@ the exact contract). The class names `TurntableScene`, `ListeningRoomScene` and
 `TurntableRig` is one node holding the turntable, the now-playing sleeve and the
 recents stack, laid out exactly as `RigMetrics` states. All three scenes add
 `rig.node` to their scene and forward `apply` to it. The stub in the repository is a
-placeholder with the true footprint, so room builders can frame cameras against it
+placeholder with the true footprint, so the room code can frame cameras against it
 today.
 
 Rig space: origin on the supporting surface under the centre of the plinth; the front
@@ -873,14 +872,13 @@ missing, the overlay stays off and nothing else changes. Files in `Sources/Spin/
   1. The password area: 420 x 300 pt, centred at the bottom, 24 pt above the edge
      (`LockScreenGeometry.maskRect`), corner radius 64, feather 90.
   2. Windows of other apps (`LockScreenHoles.rects`). These holes are off by default, so
-     the overlay covers panels such as the Isle music player and only Spin shows. The
+     the overlay covers panels such as a third-party music widget and only Spin shows. The
      hidden default `debug.lockForeignHoles` (Bool) turns them on. While locked, Spin reads
      `CGWindowListCopyWindowInfo(.optionOnScreenOnly)` and keeps windows that are not
      owned by Spin's pid, have layer at least `CGShieldingWindowLevel() - 1`, alpha above
      0.01, touch the overlay's screen, and are smaller than 70 % of the screen in both
-     width and height (this skips loginwindow and full screen shields). This is how the
-     Isle app's music player panel (about 350 x 244 pt, centred, 50 to 72 % down) and its
-     small panels stay visible. CG bounds (top left origin, global) are converted to the
+     width and height (this skips loginwindow and full screen shields). This is how a
+     third-party music widget's panel and its small panels can stay visible. CG bounds (top left origin, global) are converted to the
      content view's coordinates (`contentRect(fromGlobal:screen:)`), padded 12 pt, kept
      inside the screen, rounded to whole points, with corner radius 22 and feather 24.
      The scan reads owner pid, layer, bounds and alpha only. It needs no Screen Recording
@@ -1090,7 +1088,7 @@ this document says they will do, not on what the stub happens to do today.
 | app-shell | `Spin`, `App` | `Sources/Spin/App/**`, `Tests/SpinTests/App/**` | `SpinApp`, window, scene host, menu, launch at login | §3, §9, §10, §11, §13 |
 | bundle-art | `BuiltIn` | `scripts/**`, `Sources/Spin/Artwork/**`, `Tests/SpinTests/Artwork/**`, `README.md` | `scripts/bundle.sh`, `scripts/make-icon.swift`, `BuiltInArtwork` | §4.3, §4.4, §7.2 |
 
-Core (architect only): `Package.swift`, `.gitignore`, `docs/spec.md`,
+Core: `Package.swift`, `.gitignore`, `docs/spec.md`,
 `Sources/Spin/main.swift`, `Sources/Spin/Core/**`, `Tests/SpinTests/CoreTests.swift`.
 
 ## 15. Decisions and known limits
@@ -1151,7 +1149,7 @@ Run after all packages are merged, from `build/Spin.app`.
     clock is readable.
 18. Unplug the Mac, lock again: the same full scene shows at 30 fps. Plug in while locked:
     it goes to 60 fps within 30 s. Turn the toggle off: the lock screen stays plain.
-    With the Isle app's music player on the lock screen, the panel stays visible and clear,
+    With a third-party music widget on the lock screen, the panel stays visible and clear,
     also when it appears a few seconds after the lock.
 19. Unlock: the overlay fades out. Activity Monitor shows Spin's CPU near idle.
 20. Upgrade check: with a still of ours set as the desktop picture and a saved original,

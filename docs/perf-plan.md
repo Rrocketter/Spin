@@ -1,6 +1,6 @@
 # Spin: performance plan
 
-Status: plan, not yet implemented. Written 2026-12-11 against commit 0760a59.
+Written 2026-12-11 against commit 0760a59.
 Section numbers such as §9.6 refer to `docs/spec.md`.
 
 ## 1. Goal
@@ -22,9 +22,8 @@ lever if the user wants to trade sharpness for memory.
 
 ## 2. What was measured
 
-The investigator findings were checked against the code and against the running process
-(pid 61091, up 12 h 25 min, Wallpaper mode, Listening Room, built-in Liquid Retina XDR
-at 3456x2234 pixels, 1728x1117 points, M3 Pro, 36 GB). Numbers below are from that
+The earlier findings were checked against the code and against a running process
+(Wallpaper mode, Listening Room, built-in display at 3456x2234 pixels, 1728x1117 points). Numbers below are from that
 check unless marked as the baseline.
 
 | Fact | Evidence |
@@ -35,7 +34,7 @@ check unless marked as the baseline.
 | The graphics footprint is 654 MB: 513 MB unmapped graphics, 90 MB IOSurface, 51 MB IOAccelerator. | IOSurface is three 30 MB drawables. The largest unmapped regions are 80.3, 59.6, 30.0, 16.1, 14.9 and three of 14.8 MB. There are also 44 purgeable regions of 4 MB each (176 MB) that are not yet identified. |
 | A coverage check is cheap. | `CGWindowListCopyWindowInfo` for the windows above Spin's window: median 0.45 ms, 8 windows, no permission needed. |
 
-Corrections to the investigator findings:
+Corrections to the earlier findings:
 
 - The display is 3456x2234, not 5120x2880 or 2560x1600. Every estimate based on those
   sizes is off.
@@ -92,7 +91,7 @@ whole target is the platter spin, so "not spinning and settled" means nothing mo
 
 ## 4. Work, biggest win first
 
-Every step names its owner by the packages of §14. Core changes are the architect's.
+Every step names its owner by the packages of §14. Core changes are made by the core maintainers.
 Each step is one commit, with `swift build` and `swift test` green.
 
 ### Step 0. Baseline and leak reproduction (prerequisite)

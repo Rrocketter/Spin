@@ -1,4 +1,4 @@
-// PACKAGE: playback. Spotify and Apple Music polling and control (spec 5). Main thread only.
+// Spotify and Apple Music polling and control (spec 5). Main thread only.
 import AppKit
 import Foundation
 

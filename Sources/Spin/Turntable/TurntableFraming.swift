@@ -1,4 +1,4 @@
-// PACKAGE: turntable. Pure camera-fitting maths for the studio and transparent modes.
+// Pure camera-fitting maths for the studio and transparent modes.
 import Foundation
 import simd
 

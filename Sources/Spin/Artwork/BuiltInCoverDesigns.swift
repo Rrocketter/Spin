@@ -1,4 +1,4 @@
-// PACKAGE: bundle-art. Six original, procedural album covers (spec §7.2).
+// Six original, procedural album covers (spec §7.2).
 // Everything is drawn with Core Graphics, seeded, and deterministic.
 // Coordinates use Core Graphics' bottom-left origin on a 1024 pt canvas.
 import AppKit

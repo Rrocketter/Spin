@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. Spin's own date and time on the lock screen overlay (spec §9.7),
+// Spin's own date and time on the lock screen overlay (spec §9.7),
 // drawn over the scene where macOS draws its clock. The geometry, the strings and the
 // timer delay are pure, so tests reach them. Main thread only.
 import AppKit

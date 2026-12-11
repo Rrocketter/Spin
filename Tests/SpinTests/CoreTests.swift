@@ -1,5 +1,5 @@
-// CORE (owned by the architect). Packages add their own files under
-// Tests/SpinTests/<PackageName>/ and leave this one alone.
+// Tests for the Core types. Other test files live in per-area folders under
+// Tests/SpinTests/.
 import AppKit
 import CoreGraphics
 import SceneKit

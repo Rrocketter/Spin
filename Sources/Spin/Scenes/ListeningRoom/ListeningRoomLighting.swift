@@ -1,4 +1,4 @@
-// PACKAGE: listening-room. Sun through the window, skylight fill, and the environment map.
+// Sun through the window, skylight fill, and the environment map.
 import AppKit
 import SceneKit
 

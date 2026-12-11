@@ -1,4 +1,4 @@
-// PACKAGE: playback. Pure choice of the active player (spec 5.7).
+// Pure choice of the active player (spec 5.7).
 import Foundation
 
 /// What the selector needs to know about one running, answering player.

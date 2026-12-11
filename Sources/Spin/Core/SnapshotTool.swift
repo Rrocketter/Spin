@@ -1,4 +1,4 @@
-// CORE (owned by the architect). Do not edit in a package.
+// Core types shared by every part of the app.
 //
 // Headless renderer so a scene can be judged without launching the app:
 //

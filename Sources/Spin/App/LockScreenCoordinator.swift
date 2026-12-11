@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. Shows the live overlay while the screen is locked, picks its
+// Shows the live overlay while the screen is locked, picks its
 // frame rate from the power state, and keeps the desktop picture a still of the same
 // scene so the overlay's holes blend in (spec §9.7). Puts the user's own picture back
 // when the feature is off, on quit and after a crash. Main thread only.

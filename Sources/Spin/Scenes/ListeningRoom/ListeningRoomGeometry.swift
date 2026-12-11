@@ -1,4 +1,4 @@
-// PACKAGE: listening-room. Small procedural mesh helpers (lathe, grid, leaf, curtain, record spines).
+// Small procedural mesh helpers (lathe, grid, leaf, curtain, record spines).
 import AppKit
 import SceneKit
 

@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. Launch at login through SMAppService.mainApp (spec §10.3).
+// Launch at login through SMAppService.mainApp (spec §10.3).
 import AppKit
 import Combine
 import ServiceManagement

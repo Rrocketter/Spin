@@ -1,4 +1,4 @@
-// PACKAGE: bundle-art. Built-in records for standalone mode (spec §7.2).
+// Built-in records for standalone mode (spec §7.2).
 import AppKit
 import CoreGraphics
 

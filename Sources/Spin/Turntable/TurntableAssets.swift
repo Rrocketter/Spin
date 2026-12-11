@@ -1,4 +1,4 @@
-// PACKAGE: turntable. Textures and materials built once and shared by every rig.
+// Textures and materials built once and shared by every rig.
 import AppKit
 import SceneKit
 

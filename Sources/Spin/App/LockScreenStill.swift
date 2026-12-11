@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. The still that sits behind the overlay's holes (spec §9.7). macOS
+// The still that sits behind the overlay's holes (spec §9.7). macOS
 // draws the lock screen from the desktop picture, so a still of the same scene, camera
 // and aspect makes the holes blend with the live overlay. Rendering runs off the main
 // thread. The key and the scene builder are pure, so tests reach them.

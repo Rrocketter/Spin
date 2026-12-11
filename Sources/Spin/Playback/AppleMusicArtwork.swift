@@ -1,4 +1,4 @@
-// PACKAGE: playback. Apple Music covers: pseudo URLs, iTunes Search lookup, provider (spec 6.4).
+// Apple Music covers: pseudo URLs, iTunes Search lookup, provider (spec 6.4).
 import CryptoKit
 import Foundation
 import ImageIO

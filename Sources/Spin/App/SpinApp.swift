@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. Keep the type name `SpinApp` (no `@main`, see main.swift).
+// Keep the type name `SpinApp` (no `@main`, see main.swift).
 import AppKit
 import SwiftUI
 

@@ -1,4 +1,4 @@
-// PACKAGE: playback. AppleScript sources and the script runner (spec 5.1, 5.2, 5.5, 5.7).
+// AppleScript sources and the script runner (spec 5.1, 5.2, 5.5, 5.7).
 import AppKit
 import Foundation
 

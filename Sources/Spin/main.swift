@@ -1,4 +1,4 @@
-// CORE (owned by the architect). Do not edit in a package.
+// Core types shared by every part of the app.
 //
 // Entry point. Top-level code is used instead of `@main` so the headless
 // snapshot tool can run before any UI starts. `SpinApp` (Sources/Spin/App) must

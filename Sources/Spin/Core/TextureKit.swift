@@ -1,4 +1,4 @@
-// CORE (owned by the architect). Do not edit in a package.
+// Core types shared by every part of the app.
 //
 // Procedural texture primitives shared by all scenes. Everything is
 // deterministic (seeded) and tileable, and nothing is loaded from disk.

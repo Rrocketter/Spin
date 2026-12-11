@@ -1,4 +1,4 @@
-// PACKAGE: listening-room. Every texture of the room is generated here (no files).
+// Every texture of the room is generated here (no files).
 import AppKit
 import SceneKit
 

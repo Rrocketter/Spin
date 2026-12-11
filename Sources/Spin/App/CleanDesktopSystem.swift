@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. The real `DesktopSystem` (CFPreferences, killall) and the
+// The real `DesktopSystem` (CFPreferences, killall) and the
 // coordinator that follows the settings with a debounce (spec §9.8). Main thread only.
 import AppKit
 import Combine

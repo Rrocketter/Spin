@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. Clean Desktop (spec §9.8): hides the desktop icons and widgets
+// Clean Desktop (spec §9.8): hides the desktop icons and widgets
 // while Wallpaper mode runs. This file holds the pure rules (desired state, the saved
 // originals, the write diff) and the manager that drives a `DesktopSystem`. The real
 // system side effects live in `CleanDesktopSystem.swift`, so tests use a fake.

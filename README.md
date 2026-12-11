@@ -1,124 +1,122 @@
 # Spin
 
-Spin is a small, free macOS app that puts a live 3D turntable on your desktop. It shows whatever the Spotify desktop app is playing. The album cover appears on a sleeve next to the turntable and on the record's label, the record turns while music plays, and the covers you played earlier pile up beside it. Spin has no login and talks to no service of its own. When Spotify is not running, it plays a set of built-in records so the scene is never empty.
+A live 3D turntable for your Mac desktop. It spins the album that is playing in Spotify or Apple Music.
 
-Everything is original and generated in code. There are no image, model or sound files in the repository: the scenes, the covers, the textures and the app icon are all drawn at build or run time.
+![Spin on the desktop](docs/images/hero.jpg)
 
-## Requirements
+Spin is free and open source. It has no account and no login. When nothing is playing, it shows a set of built-in records, so the scene is never empty.
 
-- macOS 14 or later on Apple Silicon.
-- Xcode 16 (or its command line tools) with Swift 6.0. The package builds in Swift 5 language mode.
-- The Spotify desktop app, if you want to see real tracks. Spin never launches Spotify itself.
+## Download
 
-There are no third-party dependencies.
+[Download the latest Spin.dmg from the Releases page](https://github.com/Rrocketter/Spin/releases/latest)
 
-## Build and run
+Spin needs a Mac with Apple Silicon (M1 or newer) and macOS 14 Sonoma or later. Intel Macs are not supported.
 
-For development, run it straight from the package:
+## Setup
 
-```
-swift run Spin
-```
+1. Open the downloaded `Spin-1.0.0.dmg`.
+2. Drag Spin onto the Applications folder in the window that opens.
+3. Open Spin from your Applications folder. macOS will say it cannot verify the app. That is expected: Spin is free and is not signed by a paid Apple developer account. Click Done.
+4. Open System Settings, then Privacy & Security. Scroll down to the Security section. You will see a message that "Spin" was blocked. Click Open Anyway and confirm with your password or Touch ID. You only do this once.
+5. Spin starts as your live wallpaper. Look for its icon in the menu bar at the top right of the screen. There is no Dock icon.
+6. Play a song in Spotify or Apple Music. The first time, macOS asks if Spin may control that app. Click OK. Spin needs this to read the current song and to press play, pause and skip.
 
-To build a proper app bundle, run the bundle script from anywhere:
+If you clicked Don't Allow by mistake, open System Settings, then Privacy & Security, then Automation. Find Spin in the list and switch on Spotify and Music. The Spin menu also has an "Allow Music Access..." item that opens this page.
 
-```
-scripts/bundle.sh
-```
-
-It builds a release binary for arm64, assembles `build/Spin.app`, draws and adds the app icon, signs the bundle and checks it. The last line it prints is the path of the app. Two flags are available:
-
-```
-scripts/bundle.sh --run       # open the app after building
-scripts/bundle.sh --install   # also copy it to ~/Applications
-```
-
-Run the tests with `swift test`.
+To start Spin when you log in, open its menu bar icon and choose Launch at Login.
 
 ## What you get
 
-Spin lives in the menu bar and has no Dock icon. In Window mode, closing the window keeps Spin running and "Show Window" brings it back. Pick Display > Window to get a normal window. The menu has these items:
+**Live 3D wallpaper.** A real-time 3D scene sits behind your windows, with a turntable, a record and soft lighting.
 
-- The current track, then Play/Pause, Next and Previous.
-- Display: Wallpaper (the default), Window or Floating, plus the Clean Desktop toggle.
-- Scene: Listening Room, After Hours or Turntable.
-- Framing: Wide, Mid or Close for the two rooms.
-- Floating mode puts the turntable over your wallpaper with no backdrop, with a size choice (Small, Medium, Large) and "Pin Floating to Desktop".
-- Hide Artwork When Paused.
-- Live Lock Screen: on by default.
-- Launch at Login.
-- Show Window and Quit Spin.
+**Three scenes.** Pick Listening Room (a bright daytime room), After Hours (a dark room with warm lamps) or Turntable (a plain studio). Each has Wide, Mid and Close camera framing.
 
-Spin starts as a live wallpaper, so no window opens at launch. The mouse cannot reach a wallpaper, so use Play/Pause, Next and Previous in the menu.
+**Album art on the record.** The cover of the current song appears on a sleeve next to the deck and on the record label. The record spins while music plays and stops when you pause. The covers you played earlier pile up beside it.
 
-Hovering over the window shows play, pause, next and previous controls and a progress bar with the track and artist. When Low Power Mode is on, the two rooms stop animating and only follow track changes.
+**Spotify and Apple Music.** Spin follows whichever one is playing. If both play, it uses the one that started last. You can also pin one in the menu under Music Source.
 
-### Clean Desktop
+**Live lock screen.** While your Mac is locked, the scene keeps running behind the password field, with the song title and progress. You can turn this off in the menu.
 
-In Wallpaper mode, Clean Desktop (Display menu, on by default) hides your desktop icons and desktop widgets so the live wallpaper looks clean. Your files stay in `~/Desktop`; they are only not drawn. Spin sets Finder's `CreateDesktop` to false and the WindowManager widget-hiding keys to true, and restarts Finder and WindowManager once when a value changes (windows in Finder may flicker). It saves your original values first and puts them back when you leave Wallpaper mode, turn the toggle off, quit Spin, or at the next launch if Spin crashed. Switching modes is debounced by a second.
+**Clean Desktop.** In wallpaper mode, Spin can hide your desktop icons and widgets so the scene looks clean. Your files stay in the Desktop folder. They are just not drawn.
 
-### Lock screen
+**Controls.** Play, pause, next and previous are in the menu bar menu. In Window or Floating mode, hover the mouse over Spin to get the same buttons and a progress bar.
 
-Spin shows a live overlay above the lock screen, so it follows the music while you skip songs. It uses the private SkyLight API, so a future macOS update may break it. The overlay never takes keyboard focus or mouse, so the password field works as usual, and it exists only while the screen is locked.
+**Low CPU use.** Spin stops drawing when windows cover the desktop, when the screen is off and in Low Power Mode.
 
-The overlay shows your selected scene and framing across the whole screen, with the title, artist and progress at the lower left. Spin draws its own date and time at the top, in the style of the macOS lock screen, and follows the 12 or 24 hour setting of your Mac. It does this on battery too: it renders at 60 fps on AC power and 30 fps on battery or in Low Power Mode, and checks again when the power state changes while the screen is locked.
+### Screenshots
 
-The user picture and password field sit in a soft clear hole at the bottom. macOS draws the lock screen from your desktop picture, so while Live Lock Screen is on, Spin sets the desktop picture to a still of the same scene, camera and framing. The hole then blends into the live scene. Spin renders the still at launch and when you change the scene, framing or screen size, and keeps the newest two files in `~/Library/Application Support/Spin/LockScreen/`. It saves your own wallpaper first and puts it back when you turn the feature off, when you quit Spin, and at the next launch if Spin crashed. If your wallpaper is an Aerial, dynamic or other picture that is not a plain image file, Spin does not change it. Spin sets the picture in all display modes. In Wallpaper mode it is hidden behind Spin's own window, so it only shows on the lock screen. Spin can only change the picture of the Space on screen, so other Spaces get the still, and get your wallpaper back, when you visit them while Spin runs.
+| | |
+|---|---|
+| ![Listening Room](docs/images/listening-room.jpg) | ![After Hours](docs/images/after-hours.jpg) |
+| Listening Room | After Hours |
+| ![Turntable](docs/images/turntable.jpg) | ![Listening Room, wide](docs/images/listening-room-wide.jpg) |
+| Turntable | Listening Room, wide framing |
 
-Panels of other apps on the lock screen, such as the music player of the Isle app, are covered by the overlay, so only Spin shows. Spin still looks for those windows and writes them to the log (subsystem `com.local.spin`, category `lockscreen`). For experiments, hidden defaults can be set with `defaults write`: `debug.lockForeignHoles` (bool) keeps other panels visible, and `debug.lockSpaceLevel` and `debug.lockWindowLevel` (integers) change the level of the overlay.
+The screenshots use Spin's built-in records.
 
-Turn the feature off with the "Live Lock Screen" item in the menu. Settings from older versions carry over: Off stays off and any other lock screen mode turns it on.
+## Questions
 
-With Spotify closed, Spin cycles through six built-in records with their own covers and plays them in order, so you can try every control without any music.
+**Is it free?** Yes. It is open source under the MIT license.
 
-## Spotify and the Automation prompt
+**Does it need my Spotify login?** No. Spin only talks to the Spotify and Music apps already on your Mac. You do not sign in to anything.
 
-Spin reads the current track from Spotify and sends it play, pause, next and previous commands through Apple events. The first time it does this, macOS asks whether Spin may control Spotify. Choose OK. If you decline, Spin keeps working with the built-in records, and the menu offers "Allow Spotify Access..." which opens the Automation page in System Settings. You can also change the choice there later.
+**Does it work without Spotify or Apple Music?** Yes. It plays six built-in records so you can try everything.
 
-If you run Spin unbundled with `swift run Spin`, macOS attributes the Apple events to the terminal app, so the prompt names your terminal instead of Spin.
+**How much battery does it use?** A 3D scene is never free, but Spin pauses drawing when it is covered or the screen is off, and it slows down in Low Power Mode. If you notice it on battery, switch Display to Window or quit Spin from the menu.
 
-### Why the prompt comes back after a rebuild
+**How do I move or resize it?** In the menu, Display has Wallpaper, Window and Floating. Floating puts just the turntable over your wallpaper, in Small, Medium or Large.
 
-The bundle script signs the app with an ad-hoc signature by default. An ad-hoc signature identifies the app by a hash of its code, and that hash changes with every build. macOS therefore treats each rebuild as a new app and asks for permission again. There are two ways to deal with that.
+**My desktop icons are gone.** That is Clean Desktop. Open the Spin menu, choose Display, and turn Clean Desktop off. Spin also restores your icons when you quit it. If Spin is not running and the icons are still missing, paste this into Terminal and press Return:
 
-1. Clear the stale grants and approve again:
+```
+defaults delete com.apple.finder CreateDesktop; killall Finder
+```
 
-   ```
-   tccutil reset AppleEvents com.local.spin
-   ```
+**My lock screen picture changed.** To make the lock screen blend with the scene, Spin sets your desktop picture to a still of the scene. It saves your own picture first and puts it back when you turn Live Lock Screen off or quit Spin.
 
-2. Sign with a stable identity so the grant survives rebuilds. Open Keychain Access, choose Certificate Assistant, then Create a Certificate, pick the "Code Signing" type, and give it a name such as "Spin Local". Then pass that name to the script:
+**How do I uninstall it?**
 
-   ```
-   SPIN_SIGN_IDENTITY="Spin Local" scripts/bundle.sh
-   ```
+1. Open the Spin menu and turn off Launch at Login, then choose Quit Spin.
+2. Drag Spin from Applications to the Trash.
+3. Optional: to remove its settings, paste this into Terminal: `defaults delete com.local.spin`
 
-   The certificate is only for your machine. It is not an Apple Developer ID and does not notarize the app.
+## Privacy
 
-## Launch at login
+Spin has no account, no analytics and no servers of its own. Your listening data stays on your Mac. The only network requests are for album art:
 
-Launch at Login uses the system login item service, which only works for a bundled app. Build with `scripts/bundle.sh`, move or install the app (`--install` puts it in `~/Applications`), and turn the item on from the menu. When Spin runs from `swift run`, the menu item is disabled. If macOS asks for approval, Spin opens the Login Items page in System Settings.
+- For Apple Music songs without built-in cover data, Spin asks Apple's iTunes Search service for the cover, using the artist and album name.
+- For Spotify, it downloads the cover from Spotify's image servers.
 
-## Snapshot tool
+Covers are cached on your Mac in `~/Library/Caches`.
 
-The snapshot tool renders any scene to a PNG without opening a window, which is handy for checking changes to a scene:
+## Good to know
+
+- Spin uses private macOS functions (SkyLight and related window server calls) to draw above the lock screen. Apple does not support this, so a future macOS update may break the lock screen part. The rest of Spin does not depend on it.
+- Because of this, Spin cannot be on the Mac App Store.
+- Clean Desktop changes two Finder and WindowManager settings and restarts them once. Spin puts the original values back when you turn it off or quit.
+- Spin is not affiliated with or endorsed by Spotify or Apple. Spotify and Apple Music are trademarks of their owners.
+
+## For developers
+
+You need Xcode 16 (or its command line tools) with Swift 6.0 and an Apple Silicon Mac. There are no third-party dependencies, and no image or model files: the scenes, covers, textures and the app icon are all drawn in code.
+
+```
+swift run Spin             # run from the package
+swift test                 # run the tests
+scripts/bundle.sh          # build build/Spin.app (add --run or --install)
+scripts/make-dmg.sh        # build build/Spin-<version>.dmg
+```
+
+`scripts/bundle.sh` signs ad hoc by default. An ad-hoc signature changes with every build, so macOS asks for Automation permission again after a rebuild. Reset it with `tccutil reset AppleEvents com.local.spin`, or sign with a stable local certificate: `SPIN_SIGN_IDENTITY="Spin Local" scripts/bundle.sh`.
+
+To render a scene to a PNG without a window:
 
 ```
 swift run Spin --snapshot turntable --recents 5 --out turntable.png
 ```
 
-Scenes are `listeningRoom`, `afterHours` and `turntable`. Other options are `--framing wide|mid|close`, `--transparent`, `--paused`, `--hide-art`, `--progress 0...1`, `--recents 0...5` and `--size WxH`. Without `--out`, the image goes to `./snapshots/`. Use `swift run -c release Spin ...` when you want to judge build times.
+Scenes are `listeningRoom`, `afterHours` and `turntable`. Other options are `--framing wide|mid|close`, `--transparent`, `--paused`, `--hide-art`, `--progress 0...1`, `--recents 0...5` and `--size WxH`.
 
-## Uninstall
+The full design is in [docs/spec.md](docs/spec.md) and the performance notes are in [docs/perf-plan.md](docs/perf-plan.md).
 
-1. Quit Spin from its menu.
-2. Turn off Launch at Login in the menu first, or remove Spin under System Settings, General, Login Items.
-3. Delete `~/Applications/Spin.app` (or wherever you put it).
-4. Optionally remove its saved settings and its Automation grant:
-
-   ```
-   defaults delete com.local.spin
-   tccutil reset AppleEvents com.local.spin
-   ```
-
-Deleting the repository's `build/` folder removes the locally built bundle.
+The lock screen code is adapted from SkyLightWindow by Lakr Aream (MIT). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Spin itself is under the [MIT license](LICENSE).

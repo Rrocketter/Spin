@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. Menu bar menu (spec §10.1).
+// Menu bar menu (spec §10.1).
 import AppKit
 import SwiftUI
 

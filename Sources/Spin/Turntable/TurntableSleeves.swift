@@ -1,4 +1,4 @@
-// PACKAGE: turntable. The now-playing sleeve on its easel and the recents stack.
+// The now-playing sleeve on its easel and the recents stack.
 import AppKit
 import SceneKit
 

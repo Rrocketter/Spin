@@ -1,4 +1,4 @@
-// PACKAGE: after-hours. The night room (spec 8.5): dark walls, a warm lamp, city glow in the window.
+// The night room (spec 8.5): dark walls, a warm lamp, city glow in the window.
 import AppKit
 import SceneKit
 

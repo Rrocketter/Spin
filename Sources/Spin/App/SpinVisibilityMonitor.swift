@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. Tells the scene host when nobody can see the scene:
+// Tells the scene host when nobody can see the scene:
 // the desktop is covered by other windows, or the display is asleep, the
 // session is inactive, the screen is locked or the screen saver runs.
 // Main thread only. Fails open: any doubt means `.live`.

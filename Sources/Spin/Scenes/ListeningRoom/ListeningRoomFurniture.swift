@@ -1,8 +1,8 @@
-// PACKAGE: listening-room. Shell of the room and its larger furniture. All metres, +Y up, +Z to the viewer.
+// Shell of the room and its larger furniture. All metres, +Y up, +Z to the viewer.
 import AppKit
 import SceneKit
 
-/// Fixed layout numbers shared by the builders, the lights and the camera framings.
+/// Fixed layout numbers shared by the builders of the room, the lights and the camera framings.
 enum ListeningRoomLayout {
     static let wallFrontZ: CGFloat = -0.31
     static let wallThickness: CGFloat = 0.15

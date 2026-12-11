@@ -1,4 +1,4 @@
-// PACKAGE: listening-room. The Listening Room: a bright daytime room with the turntable on a console (spec 8.4).
+// The Listening Room: a bright daytime room with the turntable on a console (spec 8.4).
 import AppKit
 import SceneKit
 

@@ -1,4 +1,4 @@
-// PACKAGE: turntable. The static turntable body and the spinning platter assembly.
+// The static turntable body and the spinning platter assembly.
 import AppKit
 import SceneKit
 

@@ -1,4 +1,4 @@
-// PACKAGE: playback. Cover download, disk cache and decoding (spec 6.1). Main thread API.
+// Cover download, disk cache and decoding (spec 6.1). Main thread API.
 import CoreGraphics
 import CryptoKit
 import Foundation

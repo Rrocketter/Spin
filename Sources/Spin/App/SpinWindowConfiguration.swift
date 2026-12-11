@@ -1,4 +1,4 @@
-// PACKAGE: app-shell. Pure rules for the four window modes (spec §9.1) and for
+// Pure rules for the four window modes (spec §9.1) and for
 // the render state (spec §9.6). No AppKit objects here, so tests can reach it.
 import CoreGraphics
 import Foundation

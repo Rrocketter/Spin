@@ -1,4 +1,4 @@
-// PACKAGE: turntable. Small geometry and node helpers shared by the turntable files.
+// Small geometry and node helpers shared by the turntable files.
 import AppKit
 import SceneKit
 import simd

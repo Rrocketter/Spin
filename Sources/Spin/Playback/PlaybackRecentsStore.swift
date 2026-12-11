@@ -1,4 +1,4 @@
-// PACKAGE: playback. Persists and restores the recents stack (spec 6.3). Main thread only.
+// Persists and restores the recents stack (spec 6.3). Main thread only.
 import Combine
 import CoreGraphics
 import Foundation

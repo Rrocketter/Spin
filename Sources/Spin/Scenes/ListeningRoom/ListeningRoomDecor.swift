@@ -1,4 +1,4 @@
-// PACKAGE: listening-room. Small things that make the room lived in: plant, prints, vase, mug, books, curtains.
+// Small things that make the room lived in: plant, prints, vase, mug, books, curtains.
 import AppKit
 import SceneKit
 
