@@ -11,12 +11,14 @@ enum PlaybackStatus: String, Equatable {
 enum PlaybackSource: String, Equatable {
     /// The Spotify desktop app is running and answers AppleScript.
     case spotify
-    /// Spotify is not running. Spin plays its built-in records (spec §7).
+    /// The Music app (Apple Music) is running and answers AppleScript.
+    case appleMusic
+    /// No supported player is the source. Spin plays its built-in records (spec §7).
     case standalone
 }
 
 struct Track: Equatable, Identifiable {
-    /// Spotify URI ("spotify:track:...") or "builtin:<index>".
+    /// Spotify URI ("spotify:track:..."), Apple Music persistent ID, or "builtin:<index>".
     var id: String
     var title: String
     var artist: String

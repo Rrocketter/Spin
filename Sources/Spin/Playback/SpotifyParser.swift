@@ -60,9 +60,11 @@ enum SpotifyParser {
         return url
     }
 
-    static func snapshot(from reading: SpotifyReading, track: Track?, sampledAt: Date) -> PlaybackSnapshot {
+    static func snapshot(
+        from reading: SpotifyReading, track: Track?, sampledAt: Date, source: PlaybackSource = .spotify
+    ) -> PlaybackSnapshot {
         PlaybackSnapshot(
-            source: .spotify,
+            source: source,
             status: track == nil ? .stopped : reading.status,
             track: track,
             position: reading.position,

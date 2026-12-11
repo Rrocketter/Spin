@@ -72,6 +72,38 @@ final class ArtworkLoader {
         }
     }
 
+    /// Caches cover bytes that did not come from `url` itself (Apple Music, spec 6.4): decodes
+    /// downsampled, saves a JPEG under the cache name of `url` and fills the memory cache.
+    /// `completion` runs on main, with nil when the bytes are not an image.
+    func store(_ data: Data, for url: URL, completion: @escaping (CGImage?) -> Void) {
+        let file = cacheFileURL(for: url)
+        let key = url.absoluteString
+        queue.async { [weak self] in
+            guard let self else { return }
+            guard let image = Self.decode(data) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            if let jpeg = Self.jpegData(image) {
+                try? FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
+                try? jpeg.write(to: file, options: .atomic)
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.memory.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
+                completion(image)
+            }
+        }
+    }
+
+    static func jpegData(_ image: CGImage, quality: Double = 0.9) -> Data? {
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(
+            destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? output as Data : nil
+    }
+
     private func download(_ url: URL, to file: URL, key: String, waitKey: String) {
         var request = URLRequest(url: url)
         request.timeoutInterval = 10
@@ -146,7 +178,8 @@ final class ArtworkController {
     /// Forget any load in flight (standalone took over).
     func cancel() { pendingKey = nil }
 
-    func show(for track: Track?) {
+    /// `provider` supplies covers for pseudo URLs (Apple Music). Without one they fall back.
+    func show(for track: Track?, provider: LocalArtworkProviding? = nil) {
         guard let track else {
             pendingKey = nil
             if store.artwork?.id != "builtin:0" { store.showArtwork(BuiltInArtwork.coverItem(0)) }
@@ -173,14 +206,43 @@ final class ArtworkController {
             showFallback(key, failed: false)
             return
         }
-        loader.load(url) { [weak self] image in
+        if AppleMusicArtwork.isLocalCover(url) {
+            showLocal(track, url: url, key: key, provider: provider)
+            return
+        }
+        loader.load(url) { [weak self] image in self?.finish(key: key, image: image) }
+    }
+
+    private func finish(key: String, image: CGImage?) {
+        guard pendingKey == key else { return }
+        pendingKey = nil
+        if let image {
+            failedAt[key] = nil
+            store.showArtwork(Cover(id: key, image: image))
+        } else {
+            showFallback(key, failed: true)
+        }
+    }
+
+    /// Disk cache by artist and album first; then the provider (embedded art, then iTunes).
+    private func showLocal(_ track: Track, url: URL, key: String, provider: LocalArtworkProviding?) {
+        loader.load(url, allowNetwork: false) { [weak self] cached in
             guard let self, self.pendingKey == key else { return }
-            self.pendingKey = nil
-            if let image {
-                self.failedAt[key] = nil
-                self.store.showArtwork(Cover(id: key, image: image))
-            } else {
-                self.showFallback(key, failed: true)
+            if let cached {
+                self.finish(key: key, image: cached)
+                return
+            }
+            guard let provider else {
+                self.finish(key: key, image: nil)
+                return
+            }
+            provider.fetchCover(for: track) { [weak self] data in
+                guard let self, self.pendingKey == key else { return }
+                guard let data else {
+                    self.finish(key: key, image: nil)
+                    return
+                }
+                self.loader.store(data, for: url) { image in self.finish(key: key, image: image) }
             }
         }
     }

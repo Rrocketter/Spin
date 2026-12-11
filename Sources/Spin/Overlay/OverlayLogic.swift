@@ -7,7 +7,7 @@ enum OverlayLogic {
     static let permissionURL = URL(
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!
     static let permissionHint =
-        "Allow Spin to control Spotify in System Settings > Privacy & Security > Automation"
+        "Allow Spin to control Spotify or Apple Music in System Settings > Privacy & Security > Automation"
     static let lowPowerNote = "Paused for Low Power Mode"
     static let emptyTitle = "Nothing playing"
 

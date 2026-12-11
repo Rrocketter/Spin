@@ -82,6 +82,21 @@ enum DisplayMode: String, CaseIterable, Identifiable {
     var transparent: Bool { self == .floating }
 }
 
+/// Which player feeds Spin (spec §5.7). Auto follows whichever app is playing.
+enum MusicSourceSetting: String, CaseIterable, Identifiable {
+    case auto, spotify, appleMusic
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .auto: return "Auto"
+        case .spotify: return "Spotify"
+        case .appleMusic: return "Apple Music"
+        }
+    }
+}
+
 /// UserDefaults keys. `AppSettings` is the only writer.
 enum SettingsKey {
     static let scene = "scene"
@@ -101,6 +116,8 @@ enum SettingsKey {
     static let liveLockScreen = "liveLockScreen"
     /// Hide desktop icons and widgets in Wallpaper mode (spec §9.8). Default on.
     static let cleanDesktop = "cleanDesktop"
+    /// "auto", "spotify" or "appleMusic" (spec §5.7). Default auto.
+    static let musicSource = "musicSource"
     /// Written by the playback package: album keys of the recents stack.
     static let recentCoverIDs = "recentCoverIDs"
 }
@@ -122,6 +139,9 @@ final class AppSettings: ObservableObject {
 
     /// Hide desktop icons and widgets while Wallpaper mode runs (spec §9.8).
     @Published var cleanDesktop: Bool { didSet { defaults.set(cleanDesktop, forKey: SettingsKey.cleanDesktop) } }
+
+    /// Which player feeds Spin (spec §5.7).
+    @Published var musicSource: MusicSourceSetting { didSet { defaults.set(musicSource.rawValue, forKey: SettingsKey.musicSource) } }
 
     /// Live overlay on the lock screen (spec §9.7).
     @Published var lockScreenEnabled: Bool { didSet { defaults.set(lockScreenEnabled, forKey: SettingsKey.liveLockScreen) } }
@@ -162,6 +182,7 @@ final class AppSettings: ObservableObject {
         hideArtWhenPaused = defaults.bool(forKey: SettingsKey.hideArtWhenPaused)
         lockScreenEnabled = Self.migrateLockScreen(defaults)
         cleanDesktop = (defaults.object(forKey: SettingsKey.cleanDesktop) as? Bool) ?? true
+        musicSource = defaults.string(forKey: SettingsKey.musicSource).flatMap(MusicSourceSetting.init(rawValue:)) ?? .auto
     }
 
     var displayMode: DisplayMode {

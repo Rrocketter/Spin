@@ -91,6 +91,7 @@ final class AppEnvironment {
     let interaction: InteractionState
     let presence = PresenceState()
     private(set) var playback: PlaybackCoordinator?
+    private var sourceSubscription: AnyCancellable?
 
     init(defaults: UserDefaults = .standard) {
         settings = AppSettings(defaults: defaults)
@@ -99,10 +100,13 @@ final class AppEnvironment {
         interaction = InteractionState()
     }
 
-    /// Starts playback tracking (Spotify or standalone). Idempotent.
+    /// Starts playback tracking (Spotify, Apple Music or standalone). Idempotent.
     func start() {
         guard playback == nil else { return }
         let coordinator = PlaybackCoordinator(store: store)
+        coordinator.setSourceSetting(settings.musicSource)
+        sourceSubscription = settings.$musicSource.dropFirst()
+            .sink { [weak coordinator] in coordinator?.setSourceSetting($0) }
         coordinator.setObserved(presence.isObserved)
         presence.onChange = { [weak coordinator] in coordinator?.setObserved($0) }
         store.commandHandler = coordinator

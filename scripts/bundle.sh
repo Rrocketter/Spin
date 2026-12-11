@@ -89,7 +89,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.music</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Spin reads the current track from Spotify and sends play, pause, next and previous.</string>
+    <string>Spin reads the current track from Spotify or Apple Music and sends play, pause, next and previous to the one you are listening to.</string>
 ${ICON_KEYS}
 </dict>
 </plist>

@@ -6,10 +6,10 @@ Every section number is stable; package briefs refer to them.
 ## 1. Intent
 
 Spin is a free, personal macOS app that puts a live 3D turntable on the desktop. It
-shows whatever the Spotify desktop app is playing: the album cover sits on a sleeve
+shows whatever the Spotify desktop app or the Music app (Apple Music) is playing: the album cover sits on a sleeve
 next to the turntable and on the record's label, the record turns while music plays,
 and the covers you played before pile up beside it. It needs no login and no network
-service of its own. When Spotify is not running, Spin plays its own built-in records so
+service of its own. When neither app is the source, Spin plays its own built-in records so
 the scene is never empty.
 
 The name, the visuals and the code are original. Nothing in the app, its art or its
@@ -21,8 +21,9 @@ Constraints that apply to every package:
 - Swift Package Manager executable, Swift 5 language mode, system frameworks only.
   No third-party dependencies, no paid services.
 - No asset files. Every model, texture, cover, icon and environment map is generated
-  in code. The only thing fetched at run time is the cover image whose URL Spotify
-  itself reports.
+  in code. The only things fetched at run time are the cover image whose URL Spotify
+  itself reports and, for Apple Music tracks with no embedded cover, one lookup in the
+  free iTunes Search API (§6.4).
 
 ## 2. Features and acceptance criteria
 
@@ -212,9 +213,14 @@ under its own test folder (§14). Tests are optional for packages; `swift build`
 `swift test` passing is not. Debug builds generate procedural textures slowly, so
 judge scene build times and frame rates with `-c release`.
 
-## 5. Spotify integration
+## 5. Spotify and Apple Music integration
 
 Owner: playback. Files: `Sources/Spin/Playback/`.
+
+Sections 5.1 to 5.6 describe the Spotify bridge. Apple Music uses the same bridge class
+(`SpotifyBridge(app: .appleMusic)`), the same list shapes and the same parser, with the
+differences in §5.7. `PlayerApp` holds the per-app constants: bundle id, change
+notification and `PlaybackSource`.
 
 ### 5.1 Never launch Spotify
 
@@ -238,6 +244,11 @@ switch source at once, with a 5 s safety re-check. Scripts address the app with
 
 Put the running check behind a small injectable closure or protocol so the
 not-running path can be tested without quitting the real Spotify.
+
+The same rule holds for the Music app (`com.apple.Music`). Besides the check before each
+poll and control on the main thread, the script queue checks again right before it runs
+the Apple event, because the app may quit between the two and `tell application` would
+launch it again.
 
 ### 5.2 Polling
 
@@ -328,6 +339,55 @@ Spotify, poll at 0.15 s and again at 0.6 s.
 | Any other error | Keep the last snapshot and skip this tick. After five failures in a row, poll every 3 s until one succeeds. |
 | Spotify running, no current track | `source: .spotify`, `status: .stopped`, `track: nil`. The scene shows a built-in cover and a still record. |
 
+### 5.7 Apple Music and source selection
+
+**Reading Music.** Scripts address `tell application id "com.apple.Music"`. Same two
+tiers as Spotify, with these differences:
+
+| Value | Music script |
+|-------|--------------|
+| state | `player state` playing = 1, paused = 2, anything else 0 |
+| position | `player position` (seconds), read inside a `try` (a stopped player may refuse it) |
+| id | `persistent ID of current track` (text) |
+| duration | `duration of t` is in seconds. The script returns `(duration * 1000) as integer`, so the parser's millisecond rule applies unchanged |
+| name, artist, album | each read in its own `try`, so a stream with a missing field still returns a track |
+| artwork url | always `""`; covers come from §6.4 |
+
+Controls are `playpause`, `next track` and `previous track` (same 1 s timeout, same
+0.15 s and 0.6 s follow-up polls). The distributed notification
+`com.apple.Music.playerInfo` is a trigger only, like Spotify's `PlaybackStateChanged`.
+The Music side was written from the dictionary and compile-tested; see §16 for the live
+checks.
+
+**No idle wakeups.** A closed Music app has no safety re-check timer. The launch
+notification starts a 30 s window of 1 s checks (Music is not "finished launching" the
+moment the notification fires), then polling stops until the next launch or
+`playerInfo`. Spotify keeps its 5 s re-check. A running but unobserved player polls
+every 10 s, as before.
+
+**Source selection.** Setting `musicSource` (menu "Music Source"): Auto (default),
+Spotify, Apple Music. Both bridges poll and keep their latest snapshot, but only the
+selected bridge writes the store (`setPublishing`). On a switch the new publisher
+delivers its kept snapshot and cover at once. The choice is the pure function
+`SourceSelector.choose` over `SourceCandidate?` values (nil = closed, denied, switched
+off or not yet answered):
+
+- Spotify or Apple Music forced: that app when it answers, else standalone. The other
+  app is not polled at all, so it cannot raise a permission prompt.
+- Auto, one app playing: that app.
+- Auto, both playing: the one whose `playingSince` is newest. A tie keeps the last
+  active app, then prefers Spotify.
+- Auto, none playing: keep the last active app while it still answers. Otherwise take an
+  answering app that is paused with a track, then any answering app. This goes beyond
+  "else standalone" so that Spotify open and paused at launch keeps showing its cover.
+- Auto, nothing answering: standalone.
+
+The coordinator waits until every enabled bridge has reported once before it first
+decides, so the standalone records never flash while a first poll is in flight.
+Transport commands go to the active bridge, or to the standalone player. The
+permission flag (§5.6) is the OR over enabled bridges, except that in Auto a denied app
+stays quiet while the other one is the source.
+
 ## 6. Artwork
 
 Owner: playback. Covers reach the rest of the app only as `Cover` values through
@@ -370,6 +430,31 @@ login).
 - Pad: if fewer than three covers were restored, append built-in covers that are not
   already present until there are three, so the stack never looks bare. Then call
   `store.setRecents`.
+
+### 6.4 Apple Music covers
+
+A Music track has no artwork URL. The bridge gives it a pseudo URL
+`spin-cover://applemusic/<sha-256 of lowercased "artist|album">`, so `albumKey`, the disk
+cache, the memory budget and the recents ids all work as they do for Spotify. Nothing
+leaves the machine under that scheme.
+
+On a new track `ArtworkController` loads the pseudo URL from the cache only (memory,
+then disk). On a miss it asks `AppleMusicArtworkProvider`:
+
+1. `raw data of artwork 1 of current track`, run by the Music bridge on its script queue
+   with a 5 s timeout. An empty result, an error, a track that moved on or a result that
+   is not an image counts as no cover. Streamed Apple Music tracks often have none.
+2. The free iTunes Search API:
+   `https://itunes.apple.com/search?term=<artist album>&entity=album&limit=1`. Take
+   `results[0].artworkUrl100` and swap `100x100bb` for `1000x1000bb` (https only), then
+   download it (10 s timeout).
+3. Otherwise the built-in fallback cover under `fallback:<key>`, with the usual 30 s
+   retry back-off (§6.2).
+
+Bytes from step 1 or 2 pass through `ArtworkLoader.store`: decoded downsampled to at most
+1024 px, saved as a JPEG under the cache name of the pseudo URL, and put in the memory
+cache. The cache is therefore keyed by artist and album, the 200-file prune applies, and
+a restored recents id finds its cover on disk.
 
 ## 7. Standalone mode
 
@@ -856,7 +941,9 @@ Owner: app-shell. A `MenuBarExtra` in menu style with an SF Symbol icon.
 ### 10.1 Items, in order
 
 1. Now playing line, disabled: "Title · Artist", or "Nothing playing".
-2. Play/Pause, Next, Previous. They call `store.perform`.
+2. Play/Pause, Next, Previous. They call `store.perform`, which goes to the active
+   source (§5.7). Then "Music Source": Auto, Spotify, Apple Music, with a check mark
+   on `settings.musicSource`.
 3. Display: Wallpaper, Window, Floating, with a check mark on `settings.displayMode`,
    then a divider and the "Clean Desktop" toggle (§9.8).
 4. Scene: Listening Room, After Hours, Turntable, with a check mark on
@@ -868,7 +955,7 @@ Owner: app-shell. A `MenuBarExtra` in menu style with an SF Symbol icon.
 7. "Pin Floating to Desktop" toggle, enabled only in Floating.
 8. Hide Artwork When Paused toggle, then the "Live Lock Screen" toggle (§9.7).
 9. Shown only when relevant: "Rendering paused in Low Power Mode" (disabled), and
-   "Allow Spotify Access…" when `store.permissionDenied`, which opens
+   "Allow Music Access…" when `store.permissionDenied`, which opens
    `x-apple.systempreferences:com.apple.preference.security?Privacy_Automation`.
 10. Launch at Login toggle (§10.3).
 11. Show Window.
@@ -963,6 +1050,7 @@ at launch. Views bind to it as an environment object.
 | `wallpaperDefaultMigrated` | Bool | false | One-time move to wallpaper mode has run |
 | `liveLockScreen` | Bool | true | Live lock screen overlay (§9.7). Replaces the old `lockScreenMode` and `lockScreenBatteryThreshold`, which are deleted on first launch |
 | `lockScreenOriginalWallpapers` | written by older versions | empty | The user's own desktop pictures, kept only until they are restored |
+| `musicSource` | `MusicSourceSetting` raw value | `auto` | Which player feeds Spin (§5.7) |
 | `hideArtWhenPaused` | Bool | false | Plain sleeve and label while not playing |
 | `recentCoverIDs` | written by playback | empty | Recents stack (§6.3) |
 | `window.*` | written by app-shell | none | Window positions |
@@ -1018,6 +1106,9 @@ Core (architect only): `Package.swift`, `.gitignore`, `docs/spec.md`,
 - **Wallpaper mode has no hover controls** (§9.2). The menu bar transport items cover
   it.
 - **Low Power still frames follow the music** but do not animate (§11).
+- **Apple Music is read through the Music app,** not MusicKit, so it needs no developer
+  account or network login. Only Music's own scripting data is available: no queue and
+  no listening history (§5.7).
 - **Automation permission resets after rebuilds** with an ad-hoc signature (§4.4).
 - **Spotify's reported duration is in milliseconds,** despite its dictionary (§5.3).
 - **A 30 ms main-thread poll once per second** is accepted in exchange for using
@@ -1068,3 +1159,11 @@ Run after all packages are merged, from `build/Spin.app`.
 21. Upgrade check on two Spaces: set a still of ours and a saved original on two Spaces,
     launch on the first. Only the first Space is restored and the still files stay.
     Switch to the second Space: its wallpaper comes back, then the still files are deleted.
+22. Apple Music: open Music and play a library track. Spin switches to it within a second
+    or two, with the cover. Play an Apple Music streaming track with no local cover: the
+    cover arrives from the online lookup. Pause: the pause shows at once. Hover controls
+    and the menu items control Music.
+23. Start Spotify too. Auto follows whichever started playing last. Pause both: the last
+    one stays up, paused. Set Music Source to Spotify, then Apple Music: only that app
+    is used, and the other is not polled. Quit Music: Spin falls back to Spotify or
+    the built-in records. Activity Monitor shows no Spin wakeups while neither app runs.

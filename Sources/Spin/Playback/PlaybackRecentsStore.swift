@@ -68,7 +68,9 @@ final class PlaybackRecentsStore {
         group.notify(queue: .main) { completion(results.compactMap { $0 }) }
     }
 
-    private func urlFromID(_ id: String) -> URL? { SpotifyParser.artworkURL(from: id) }
+    private func urlFromID(_ id: String) -> URL? {
+        SpotifyParser.artworkURL(from: id) ?? AppleMusicArtwork.localURL(from: id)
+    }
 
     static func builtInCover(forID id: String) -> Cover? {
         guard id.hasPrefix("builtin:"), let index = Int(id.dropFirst("builtin:".count)) else { return nil }

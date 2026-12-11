@@ -1,29 +1,45 @@
-// PACKAGE: playback. Spotify polling and control (spec 5). Main thread only.
+// PACKAGE: playback. Spotify and Apple Music polling and control (spec 5). Main thread only.
 import AppKit
 import Foundation
 
+/// Polls one player app (Spotify by default, Music for Apple Music). The coordinator decides
+/// which bridge publishes to the store (`setPublishing`); every bridge keeps its own state.
 final class SpotifyBridge {
     // Callbacks into the coordinator.
-    /// Spotify became the source (true) or standalone should play (false). Fires on each change
-    /// and once for the first outcome.
+    /// The app started or stopped answering. Fires on each change and once for the first outcome.
     var onActiveChanged: ((Bool) -> Void)?
-    /// The current track id changed (nil = no current track).
+    /// The playing / paused / stopped state changed (spec 5.7 decides the source from it).
+    var onStatusChanged: (() -> Void)?
+    /// The current track id changed (nil = no current track). Only while publishing.
     var onTrackChanged: ((Track?) -> Void)?
+    /// Permission flag changes. Without a handler the bridge writes the store itself.
+    var onPermissionDeniedChanged: ((Bool) -> Void)?
 
+    let app: PlayerApp
     private let store: NowPlayingStore
     private let runner: SpotifyScriptRunning
     private let isRunning: () -> Bool
     private let now: () -> Date
 
     private(set) var isActive = false
+    /// True once the first outcome (active or not) was reported.
+    var hasReported: Bool { reportedActive != nil }
     private var reportedActive: Bool?
-    private var started = false
+    private(set) var started = false
+
+    /// Only a publishing bridge writes the store. Defaults to true (a lone bridge).
+    private(set) var isPublishing = true
+    private var justDelivered = false
+    /// Latest decoded state, kept while not publishing so a switch is instant.
+    private(set) var latestSnapshot: PlaybackSnapshot?
+    /// When the player last went from not playing to playing. nil while not playing.
+    private(set) var playingSince: Date?
+    private(set) var denied = false
 
     private var cachedTrack: Track?
     private var lastTrackID: String?
     private var failures = 0
     private var slowMode = false
-    private var denied = false
     private var notRunning = true
     private var fastRecheckUntil = Date.distantPast
 
@@ -40,13 +56,15 @@ final class SpotifyBridge {
 
     init(
         store: NowPlayingStore,
-        runner: SpotifyScriptRunning = SpotifyAppleScriptRunner(),
-        isRunning: @escaping () -> Bool = SpotifyRunning.isRunning,
+        app: PlayerApp = .spotify,
+        runner: SpotifyScriptRunning? = nil,
+        isRunning: (() -> Bool)? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.store = store
-        self.runner = runner
-        self.isRunning = isRunning
+        self.app = app
+        self.runner = runner ?? SpotifyAppleScriptRunner(app: app)
+        self.isRunning = isRunning ?? { app.isRunning() }
         self.now = now
     }
 
@@ -57,6 +75,23 @@ final class SpotifyBridge {
         started = true
         observe()
         pollNow()
+    }
+
+    /// Forget everything read so far, as if the app had never answered (used when the source
+    /// setting switches this app off).
+    func deactivate() {
+        forgetTrack()
+        reportedActive = nil
+        isActive = false
+        isPublishing = false
+        latestSnapshot = nil
+        playingSince = nil
+        notRunning = true
+        inFlight = false
+        if denied {
+            denied = false
+            setDenied(false)
+        }
     }
 
     func stop() {
@@ -71,9 +106,10 @@ final class SpotifyBridge {
 
     private func observe() {
         let workspace = NSWorkspace.shared.notificationCenter
+        let bundleID = app.bundleID
         let isSpotify: (Notification) -> Bool = { note in
             (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
-                .bundleIdentifier == SpotifyScript.bundleID
+                .bundleIdentifier == bundleID
         }
         let launch = workspace.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
@@ -93,7 +129,7 @@ final class SpotifyBridge {
 
         let distributed = DistributedNotificationCenter.default()
         let changed = distributed.addObserver(
-            forName: NSNotification.Name("com.spotify.client.PlaybackStateChanged"), object: nil, queue: .main
+            forName: app.changeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             // A trigger only: the poll stays the source of truth (spec 5.4).
             self?.pollSoon(after: 0.1)
@@ -114,6 +150,10 @@ final class SpotifyBridge {
         if value { pollNow() } else { scheduleNext() }
     }
 
+    /// Spotify re-checks every 5 s while closed as a safety net. Music does not: the launch
+    /// notification and a short fast re-check after it are enough, so a closed Music costs no wakeups.
+    private var pollsWhileClosed: Bool { app == .spotify }
+
     private var interval: TimeInterval {
         if denied { return 10 }
         if notRunning { return now() < fastRecheckUntil ? 1 : 5 }
@@ -123,7 +163,9 @@ final class SpotifyBridge {
 
     private func scheduleNext() {
         timer?.invalidate()
+        timer = nil
         guard started else { return }
+        if notRunning, !denied, !pollsWhileClosed, now() >= fastRecheckUntil { return }
         let next = Timer(timeInterval: interval, repeats: false) { [weak self] _ in self?.pollNow() }
         next.tolerance = interval / 10
         RunLoop.main.add(next, forMode: .common)
@@ -147,8 +189,14 @@ final class SpotifyBridge {
     ) {
         if runner.runsOffMain {
             let runner = runner
+            let stillRunning = isRunning
             scriptQueue.async {
-                let result = runner.run(script)
+                // The app may have quit since the main-thread check. `tell application` would
+                // relaunch it, so look again right before the Apple event.
+                let result: Result<NSAppleEventDescriptor, SpotifyScriptError> =
+                    stillRunning()
+                    ? runner.run(script)
+                    : .failure(SpotifyScriptError(code: SpotifyScriptError.notRunningCodes.min() ?? -600, message: "not running"))
                 DispatchQueue.main.async { completion(result) }
             }
         } else {
@@ -235,18 +283,66 @@ final class SpotifyBridge {
         finishPoll()
     }
 
-    private func succeed(reading: SpotifyReading, track: Track?, sampledAt: Date) {
+    private func succeed(reading: SpotifyReading, track decoded: Track?, sampledAt: Date) {
         resetErrorState()
-        setActive(true)
+        let track = decorated(decoded)
         let changed = lastTrackID != reading.trackID
         lastTrackID = reading.trackID
         cachedTrack = track
-        let snapshot = SpotifyParser.snapshot(from: reading, track: track, sampledAt: sampledAt)
+        let snapshot = SpotifyParser.snapshot(
+            from: reading, track: track, sampledAt: sampledAt, source: app.playbackSource)
+        let previous = latestSnapshot
+        let statusChanged = previous?.status != snapshot.status || (previous?.track == nil) != (track == nil)
+        if snapshot.status == .playing {
+            if previous?.status != .playing || playingSince == nil { playingSince = sampledAt }
+        } else {
+            playingSince = nil
+        }
+        latestSnapshot = snapshot
+        justDelivered = false
+        // May make this bridge the publisher (which delivers `latestSnapshot` at once).
+        setActive(true)
+        if statusChanged { onStatusChanged?() }
+        guard isPublishing else { return }
         // An unchanged reading keeps the old snapshot, so a steady poll causes no UI churn.
         if changed || !Self.isSteady(snapshot, comparedTo: store.snapshot) {
             store.update(snapshot)
         }
-        if changed { onTrackChanged?(track) }
+        if changed && !justDelivered { onTrackChanged?(track) }
+    }
+
+    /// Music has no artwork URL. Its cover is looked up by artist and album (spec 6.4).
+    private func decorated(_ track: Track?) -> Track? {
+        guard app == .appleMusic, var track else { return track }
+        track.artworkURL = AppleMusicArtwork.coverURL(artist: track.artist, album: track.album)
+        return track
+    }
+
+    /// The coordinator picks one publisher. Switching on delivers the kept state and cover.
+    func setPublishing(_ value: Bool) {
+        guard value != isPublishing else { return }
+        isPublishing = value
+        guard value, let snapshot = latestSnapshot else { return }
+        justDelivered = true
+        store.update(snapshot)
+        onTrackChanged?(cachedTrack)
+    }
+
+    /// Reads the embedded cover of the current track (Music only). `completion` runs on main
+    /// with raw image bytes, or nil when there is none, the track moved on, or Music is closed.
+    func readEmbeddedArtwork(trackID: String, completion: @escaping (Data?) -> Void) {
+        guard app == .appleMusic, isActive, isRunning(), lastTrackID == trackID else {
+            completion(nil)
+            return
+        }
+        execute(.artwork) { [weak self] result in
+            guard let self, self.lastTrackID == trackID, case .success(let descriptor) = result else {
+                completion(nil)
+                return
+            }
+            let data = descriptor.data
+            completion(data.isEmpty ? nil : data)
+        }
     }
 
     /// True when `new` matches what `old` already predicts for this moment.
@@ -258,12 +354,20 @@ final class SpotifyBridge {
         return abs(predicted - new.position) < 0.3
     }
 
+    private func setDenied(_ value: Bool) {
+        if let onPermissionDeniedChanged {
+            onPermissionDeniedChanged(value)
+        } else {
+            store.setPermissionDenied(value)
+        }
+    }
+
     private func resetErrorState() {
         failures = 0
         slowMode = false
         if denied {
             denied = false
-            store.setPermissionDenied(false)
+            setDenied(false)
         }
     }
 
@@ -271,7 +375,7 @@ final class SpotifyBridge {
         switch error.code {
         case SpotifyScriptError.notPermitted:
             denied = true
-            store.setPermissionDenied(true)
+            setDenied(true)
             forgetTrack()
             setActive(false)
         case let code where SpotifyScriptError.notRunningCodes.contains(code):
@@ -298,7 +402,11 @@ final class SpotifyBridge {
         isActive = value
         guard reportedActive != value else { return }
         reportedActive = value
-        if !value { forgetTrack() }
+        if !value {
+            forgetTrack()
+            latestSnapshot = nil
+            playingSince = nil
+        }
         onActiveChanged?(value)
     }
 

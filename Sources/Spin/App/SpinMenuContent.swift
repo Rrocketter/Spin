@@ -19,6 +19,14 @@ struct SpinMenuContent: View {
         Button("Next") { store.perform(.next) }
         Button("Previous") { store.perform(.previous) }
 
+        Menu("Music Source") {
+            ForEach(MusicSourceSetting.allCases) { option in
+                Toggle(option.displayName, isOn: Binding(
+                    get: { settings.musicSource == option },
+                    set: { _ in settings.musicSource = option }))
+            }
+        }
+
         Divider()
 
         ForEach(SceneKind.allCases) { kind in
@@ -67,7 +75,7 @@ struct SpinMenuContent: View {
         }
         if store.permissionDenied {
             Divider()
-            Button("Allow Spotify Access\u{2026}") {
+            Button("Allow Music Access\u{2026}") {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
                     NSWorkspace.shared.open(url)
                 }
