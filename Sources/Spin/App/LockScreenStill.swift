@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 
 /// What makes one still differ from the next: scene, framing, size, and the covers shown
 /// (sleeve and label, and the side stack). A new cover renders a new still, so the hole
-/// interior matches the live scene. The 1.5 s debounce merges bursts.
+/// interior matches the live scene. The 20 s debounce merges bursts; sleep and screen saver signals flush it early.
 struct LockScreenStillKey: Equatable {
     var scene: SceneKind
     var framing: Framing
@@ -32,7 +32,7 @@ struct LockScreenStillKey: Equatable {
 
 enum LockScreenStillPlan {
     /// Wait this long after a change, so a burst of changes renders once.
-    static let debounce: TimeInterval = 1.5
+    static let debounce: TimeInterval = 20
     static let maxRetries = 3
 
     static func retryDelay(afterFailures failures: Int) -> TimeInterval { Double(failures) * 5 }

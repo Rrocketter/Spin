@@ -43,7 +43,7 @@ final class SpinWindowController: NSObject, NSWindowDelegate {
         started = true
         host.start()
         reconfigure()
-        env.changes
+        env.settingsChanges
             .sink { [weak self] in self?.reconfigure() }
             .store(in: &cancellables)
         NotificationCenter.default

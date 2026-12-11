@@ -250,7 +250,7 @@ final class SpinSceneHostView: NSView {
         let sceneChanged = kind != presentedKind
         let previousInput = lastInput
         let newInput = env.sceneInput()
-        if sceneChanged || previousInput.map({ Self.differsBeyondProgress($0, newInput) }) ?? true {
+        if sceneChanged || previousInput.map({ SpinRenderState.differsBeyondProgress($0, newInput) }) ?? true {
             // Unpause before the apply so its animation can run (spec §9.6).
             beginAnimating()
             updateRenderingState()
@@ -266,13 +266,6 @@ final class SpinSceneHostView: NSView {
         if sceneChanged || lastInput != previousInput || lastRenderPaused != wasPaused {
             requestStillRedrawIfNeeded()
         }
-    }
-
-    private static func differsBeyondProgress(_ a: SceneInput, _ b: SceneInput) -> Bool {
-        var a = a, b = b
-        a.progress = 0
-        b.progress = 0
-        return a != b
     }
 
     /// Keep rendering for `RenderPolicy.settleTime` so an animated change can finish.

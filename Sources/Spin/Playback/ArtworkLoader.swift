@@ -21,11 +21,12 @@ final class ArtworkLoader {
 
     init(directory: URL = ArtworkLoader.defaultDirectory, session: URLSession? = nil) {
         self.directory = directory
-        memory.countLimit = 16
+        memory.countLimit = 8
+        memory.totalCostLimit = 16 * 1024 * 1024
         if let session {
             self.session = session
         } else {
-            let configuration = URLSessionConfiguration.default
+            let configuration = URLSessionConfiguration.ephemeral
             configuration.timeoutIntervalForRequest = 10
             configuration.timeoutIntervalForResource = 10
             self.session = URLSession(configuration: configuration)
@@ -90,7 +91,7 @@ final class ArtworkLoader {
     private func finish(_ key: String, _ waitKey: String, _ image: CGImage?) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            if let image { self.memory.setObject(image, forKey: key as NSString) }
+            if let image { self.memory.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height) }
             let callbacks = self.waiting.removeValue(forKey: waitKey) ?? []
             callbacks.forEach { $0(image) }
         }

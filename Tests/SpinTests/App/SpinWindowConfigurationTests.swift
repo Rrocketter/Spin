@@ -124,6 +124,15 @@ final class SpinRenderStateIdleTests: XCTestCase {
             spinning: spinning, animating: animating, wallpaper: wallpaper, framing: framing)
     }
 
+    func testProgressAloneIsNotAChange() {
+        var a = SceneInput.placeholder
+        var b = a
+        b.progress = 0.5
+        XCTAssertFalse(SpinRenderState.differsBeyondProgress(a, b))
+        a.isSpinning = true
+        XCTAssertTrue(SpinRenderState.differsBeyondProgress(a, b))
+    }
+
     func testSpinningRenders() {
         XCTAssertFalse(decide(spinning: true).isPaused)
     }

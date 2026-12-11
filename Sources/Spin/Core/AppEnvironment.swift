@@ -122,6 +122,17 @@ final class AppEnvironment {
         .eraseToAnyPublisher()
     }
 
+    /// Settings and power only: for subscribers that never read playback state,
+    /// so a playback event does not wake them.
+    var settingsChanges: AnyPublisher<Void, Never> {
+        Publishers.Merge(
+            settings.objectWillChange.map { _ in () },
+            power.objectWillChange.map { _ in () }
+        )
+        .receive(on: DispatchQueue.main)
+        .eraseToAnyPublisher()
+    }
+
     /// The current input for whichever scene is showing.
     func sceneInput(at now: Date = Date()) -> SceneInput {
         SceneInput.make(

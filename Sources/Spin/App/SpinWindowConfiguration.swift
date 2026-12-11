@@ -182,6 +182,14 @@ struct SpinRenderState: Equatable {
                 lowPower: lowPower, wallpaper: wallpaper, framing: framing, animating: animating))
     }
 
+    /// True when two inputs differ in anything but the progress through the track.
+    static func differsBeyondProgress(_ a: SceneInput, _ b: SceneInput) -> Bool {
+        var a = a, b = b
+        a.progress = 0
+        b.progress = 0
+        return a != b
+    }
+
     /// Scenes animate their changes only while rendering runs by policy.
     static func shouldAnimateApply(policyPaused: Bool) -> Bool { !policyPaused }
 

@@ -103,7 +103,7 @@ final class CleanDesktopCoordinator {
     func start() {
         // At launch: apply, or crash recovery (a saved record while clean should not be active).
         if wanted || manager.hasSavedOriginals { apply(wanted) } else { applied = false }
-        env.changes
+        env.settingsChanges
             .sink { [weak self] in self?.settingsChanged() }
             .store(in: &cancellables)
     }

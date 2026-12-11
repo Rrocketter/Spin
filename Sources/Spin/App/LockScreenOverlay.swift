@@ -53,6 +53,9 @@ final class LockScreenContentView: NSView {
     private var presentedKind: SceneKind?
     private var cancellables = Set<AnyCancellable>()
     private var progressTimer: Timer?
+    private var lastInput: SceneInput?
+    private var animatingUntil = Date.distantPast
+    private var settleTimer: Timer?
     private var maskState: (size: CGSize, others: [CGRect], blended: Bool)?
     /// True when our still is the wallpaper, so the password hole can have a wide soft edge.
     private var blended = false
@@ -93,7 +96,11 @@ final class LockScreenContentView: NSView {
         env.changes
             .sink { [weak self] in self?.handleChange() }
             .store(in: &cancellables)
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.applyInput() }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            // Progress only moves while the record spins.
+            if self?.lastInput?.isSpinning == true { self?.applyInput() }
+        }
+        timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)
         progressTimer = timer
 
@@ -113,6 +120,10 @@ final class LockScreenContentView: NSView {
         cancellables.removeAll()
         progressTimer?.invalidate()
         progressTimer = nil
+        settleTimer?.invalidate()
+        settleTimer = nil
+        lastInput = nil
+        animatingUntil = .distantPast
         clock.stop()
         if let scnView {
             scnView.isPlaying = false
@@ -182,6 +193,12 @@ final class LockScreenContentView: NSView {
     private func handleChange() {
         guard let scnView else { return }
         let kind = env.settings.scene
+        let input = currentInput()
+        if presentedKind != kind || spinScene == nil
+            || lastInput.map({ SpinRenderState.differsBeyondProgress($0, input) }) ?? true {
+            beginAnimating()
+        }
+        lastInput = input
         if presentedKind != kind || spinScene == nil {
             // The same builder as the wallpaper still behind the holes (spec §9.7).
             let aspect = scnView.bounds.height > 0 ? scnView.bounds.width / scnView.bounds.height : nil
@@ -193,9 +210,30 @@ final class LockScreenContentView: NSView {
         } else {
             applyInput()
         }
-        spinScene?.scene.isPaused = false
+        updateRenderingState()
+    }
+
+    /// Keep rendering for `RenderPolicy.settleTime` so an animated change can finish.
+    private func beginAnimating() {
+        animatingUntil = Date().addingTimeInterval(RenderPolicy.settleTime)
+        settleTimer?.invalidate()
+        let timer = Timer(timeInterval: RenderPolicy.settleTime + 0.05, repeats: false) { [weak self] _ in
+            self?.updateRenderingState()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        settleTimer = timer
+    }
+
+    /// Spec §9.7 keeps the rooms live in Low Power Mode, so the policy never pauses here.
+    /// A settled idle record pauses the view; the lock clock has its own timer.
+    private func updateRenderingState() {
+        guard let scnView else { return }
+        let state = SpinRenderState.decide(
+            policyPaused: false, windowVisible: true, transitioning: false, lowPower: false,
+            spinning: lastInput?.isSpinning ?? false, animating: Date() < animatingUntil)
+        spinScene?.scene.isPaused = state.isPaused
         scnView.preferredFramesPerSecond = framesPerSecond
-        scnView.isPlaying = true
+        scnView.isPlaying = !state.isPaused
     }
 
     private func applyInput() {

@@ -682,6 +682,29 @@ Update loop, the app shell's most important job:
    - Otherwise: `scene.isPaused = false`, `view.isPlaying = true`,
      `view.preferredFramesPerSecond = RenderPolicy.preferredFramesPerSecond(lowPower:)`.
 
+Performance amendments (docs/perf-plan.md, steps 1, 2, 4, 5, 6, 8, 10):
+
+- Rendering also stops when nobody can see the scene. `SpinVisibilityMonitor` reports
+  `.covered` (other apps' opaque layer-0 windows cover 98 % or more of the window's
+  visible area on two polls in a row; polls every 2 s, 1 s while covered) or `.away`
+  (display asleep, session inactive, screen locked, screen saver). It fails open.
+  The last frame stays on screen; the view is not released yet (plan step 3 is open).
+- A settled idle scene (not spinning, no change in the last `RenderPolicy.settleTime`
+  of 2.5 s) is paused like the Low Power case. The lock overlay follows the same rule
+  and never pauses by policy (§9.7 keeps the rooms live in Low Power Mode).
+- `RenderPolicy.preferredFramesPerSecond(lowPower:wallpaper:framing:animating:)`:
+  Low Power 30; Wallpaper 30 for Wide and Mid; 60 in Close framing, while animating,
+  and in the Window and Floating modes.
+- Generated images are process-wide (`TextureCache`, `ListeningRoomMaterials.shared`,
+  static environment maps, a cache of eight label images). A scene build must not
+  create new images (§8.1).
+- Spotify polls every 1 s while a Spin surface is observed (`PresenceState`), every
+  10 s otherwise. `PlaybackStateChanged` still triggers a poll at once.
+- The lock screen still waits 20 s (was 1.5 s) and flushes at once on screen saver
+  start and on display or system sleep. It follows artwork, recents and play status
+  only, not every environment change.
+- `ArtworkLoader` keeps 8 images and 16 MB in memory and uses an ephemeral URL session.
+
 Two things in §9 are verified only off screen or not at all on this OS version, and
 the app shell must check them on screen and fall back if they fail:
 

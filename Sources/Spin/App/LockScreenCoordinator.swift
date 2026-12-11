@@ -69,12 +69,34 @@ final class LockScreenCoordinator {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.spaceChanged() }
             .store(in: &cancellables)
-        env.changes
+        env.settingsChanges
             .sink { [weak self] in
                 self?.evaluate()
                 self?.syncStill()
             }
             .store(in: &cancellables)
+        // The still follows the cover, the recents and the play status (Hide Artwork When Paused
+        // puts the status into the key). A progress tick or a track-time change changes none of them.
+        Publishers.Merge3(
+            env.store.$artwork.map { $0?.id }.removeDuplicates().map { _ in () },
+            env.store.$recents.map { $0.map(\.id) }.removeDuplicates().map { _ in () },
+            env.store.$snapshot.map(\.status).removeDuplicates().map { _ in () }
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] in self?.syncStill() }
+        .store(in: &cancellables)
+        // Signals that often come before a lock: render a pending still at once.
+        let flushNames: [(NotificationCenter, Notification.Name)] = [
+            (center, Notification.Name("com.apple.screensaver.didstart")),
+            (workspace.notificationCenter, NSWorkspace.screensDidSleepNotification),
+            (workspace.notificationCenter, NSWorkspace.willSleepNotification),
+        ]
+        for (source, name) in flushNames {
+            source.publisher(for: name)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.flushPendingStill() }
+                .store(in: &cancellables)
+        }
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in
                 if let screen = Self.targetScreen { self?.overlay.reposition(on: screen) }
@@ -299,6 +321,14 @@ final class LockScreenCoordinator {
         let work = DispatchWorkItem { [weak self] in self?.renderStill() }
         pendingStill = work
         DispatchQueue.main.asyncAfter(deadline: .now() + LockScreenStillPlan.debounce, execute: work)
+    }
+
+    /// Runs a waiting render now instead of after the debounce.
+    private func flushPendingStill() {
+        guard let work = pendingStill, !work.isCancelled else { return }
+        work.cancel()
+        pendingStill = nil
+        renderStill()
     }
 
     private func renderStill() {
