@@ -56,7 +56,7 @@ struct NowPlayingOverlay: View {
 
     private var standard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            controls(diameter: 34, icon: 14)
+            if interaction.acceptsMouse { controls(diameter: 34, icon: 14) }
             VStack(alignment: .leading, spacing: 3) {
                 Text(OverlayLogic.title(for: store.snapshot.track))
                     .font(.system(size: 20, weight: .semibold))
@@ -89,7 +89,7 @@ struct NowPlayingOverlay: View {
 
     private var compact: some View {
         VStack(spacing: 6) {
-            controls(diameter: 32, icon: 12)
+            if interaction.acceptsMouse { controls(diameter: 32, icon: 12) }
             VStack(spacing: 4) {
                 compactLine
                 .font(.system(size: 11))
