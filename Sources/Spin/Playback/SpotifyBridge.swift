@@ -45,6 +45,9 @@ final class SpotifyBridge {
 
     /// All AppleScript work runs here, never on the main thread (when the runner allows it).
     private let scriptQueue = DispatchQueue(label: "spin.spotify.script", qos: .userInitiated)
+    /// Cover reads can be slow (cloud tracks, Music busy). They get their own queue so they
+    /// never hold up a poll or a play, pause or skip press.
+    private let artworkQueue = DispatchQueue(label: "spin.spotify.artwork", qos: .utility)
     private var inFlight = false
 
     private var timer: Timer?
@@ -185,12 +188,13 @@ final class SpotifyBridge {
     /// Runs a script off the main thread when the runner allows it; `completion` runs on main.
     private func execute(
         _ script: SpotifyScript,
+        on queue: DispatchQueue? = nil,
         completion: @escaping (Result<NSAppleEventDescriptor, SpotifyScriptError>) -> Void
     ) {
         if runner.runsOffMain {
             let runner = runner
             let stillRunning = isRunning
-            scriptQueue.async {
+            (queue ?? scriptQueue).async {
                 // The app may have quit since the main-thread check. `tell application` would
                 // relaunch it, so look again right before the Apple event.
                 let result: Result<NSAppleEventDescriptor, SpotifyScriptError> =
@@ -314,7 +318,7 @@ final class SpotifyBridge {
     /// Music has no artwork URL. Its cover is looked up by artist and album (spec 6.4).
     private func decorated(_ track: Track?) -> Track? {
         guard app == .appleMusic, var track else { return track }
-        track.artworkURL = AppleMusicArtwork.coverURL(artist: track.artist, album: track.album)
+        track.artworkURL = AppleMusicArtwork.coverURL(artist: track.artist, album: track.album, title: track.title)
         return track
     }
 
@@ -335,7 +339,7 @@ final class SpotifyBridge {
             completion(nil)
             return
         }
-        execute(.artwork) { [weak self] result in
+        execute(.artwork, on: artworkQueue) { [weak self] result in
             guard let self, self.lastTrackID == trackID, case .success(let descriptor) = result else {
                 completion(nil)
                 return

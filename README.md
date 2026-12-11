@@ -16,7 +16,7 @@ Spin needs a Mac with Apple Silicon (M1 or newer) and macOS 14 Sonoma or later. 
 
 1. Open the downloaded `Spin-1.0.0.dmg`.
 2. Drag Spin onto the Applications folder in the window that opens.
-3. Open Spin from your Applications folder. macOS will say it cannot verify the app. That is expected: Spin is free and is not signed by a paid Apple developer account. Click Done.
+3. Open Spin from your Applications folder, not from inside the disk image. macOS shows a message such as "Apple could not verify Spin is free of malware." That is expected: Spin is free and is not signed by a paid Apple developer account. Click Done (the button is called OK on macOS 14).
 4. Open System Settings, then Privacy & Security. Scroll down to the Security section. You will see a message that "Spin" was blocked. Click Open Anyway and confirm with your password or Touch ID. You only do this once.
 5. Spin starts as your live wallpaper. Look for its icon in the menu bar at the top right of the screen. There is no Dock icon.
 6. Play a song in Spotify or Apple Music. The first time, macOS asks if Spin may control that app. Click OK. Spin needs this to read the current song and to press play, pause and skip.
@@ -29,7 +29,7 @@ To start Spin when you log in, open its menu bar icon and choose Launch at Login
 
 **Live 3D wallpaper.** A real-time 3D scene sits behind your windows, with a turntable, a record and soft lighting.
 
-**Three scenes.** Pick Listening Room (a bright daytime room), After Hours (a dark room with warm lamps) or Turntable (a plain studio). Each has Wide, Mid and Close camera framing.
+**Three scenes.** Pick Listening Room (a bright daytime room), After Hours (a dark room with warm lamps) or Turntable (a plain studio). Listening Room and After Hours have Wide, Mid and Close camera framing.
 
 **Album art on the record.** The cover of the current song appears on a sleeve next to the deck and on the record label. The record spins while music plays and stops when you pause. The covers you played earlier pile up beside it.
 

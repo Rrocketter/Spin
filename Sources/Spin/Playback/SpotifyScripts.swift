@@ -221,6 +221,8 @@ extension SpotifyScriptRunning {
 /// Real runner: one `NSAppleScript` per script, compiled once, run on the bridge's serial queue.
 final class SpotifyAppleScriptRunner: SpotifyScriptRunning {
     private var compiled: [Int: NSAppleScript] = [:]
+    /// Guards `compiled`: the artwork read runs on its own queue next to the main script queue.
+    private let lock = NSLock()
     private let app: PlayerApp
 
     init(app: PlayerApp = .spotify) { self.app = app }
@@ -228,6 +230,8 @@ final class SpotifyAppleScriptRunner: SpotifyScriptRunning {
     var runsOffMain: Bool { true }
 
     private func script(_ kind: SpotifyScript) -> NSAppleScript? {
+        lock.lock()
+        defer { lock.unlock() }
         let key = SpotifyScript.allCases.firstIndex(of: kind) ?? 0
         if let existing = compiled[key] { return existing }
         guard let script = NSAppleScript(source: kind.source(for: app)) else { return nil }

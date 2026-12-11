@@ -115,16 +115,38 @@ final class AppleMusicArtworkTests: XCTestCase {
         XCTAssertTrue(AppleMusicArtwork.isLocalCover(a!))
         XCTAssertEqual(AppleMusicArtwork.localURL(from: a!.absoluteString), a)
         XCTAssertNil(AppleMusicArtwork.coverURL(artist: "", album: ""))
+        // Albumless tracks get their own key per title.
+        XCTAssertNotEqual(
+            AppleMusicArtwork.coverURL(artist: "Daft Punk", album: "", title: "One More Time"),
+            AppleMusicArtwork.coverURL(artist: "Daft Punk", album: "", title: "Aerodynamic"))
         XCTAssertNil(AppleMusicArtwork.localURL(from: "https://example.com/a.jpg"))
     }
 
     func testSearchURLEncodesTheTerm() {
-        let url = AppleMusicArtwork.searchURL(artist: "Simon & Garfunkel", album: "Bridge Over Troubled Water")
+        let url = AppleMusicArtwork.searchURL(artist: "Simon & Garfunkel", album: "Bridge Over Troubled Water", country: "US")
         XCTAssertEqual(
             url?.absoluteString,
-            "https://itunes.apple.com/search?term=Simon%20%26%20Garfunkel%20Bridge%20Over%20Troubled%20Water&entity=album&limit=1")
+            "https://itunes.apple.com/search?term=Simon%20%26%20Garfunkel%20Bridge%20Over%20Troubled%20Water&entity=album&limit=5&country=US")
+        let single = AppleMusicArtwork.searchURL(artist: "Daft Punk", album: "", title: "Aerodynamic", country: nil)
+        XCTAssertEqual(single?.absoluteString, "https://itunes.apple.com/search?term=Daft%20Punk%20Aerodynamic&entity=song&limit=5")
         XCTAssertNil(AppleMusicArtwork.searchURL(artist: "", album: ""))
         XCTAssertNotNil(AppleMusicArtwork.searchURL(artist: "", album: "Only Album"))
+    }
+
+    func testSearchResultMatchingPicksTheRightAlbum() {
+        let json = """
+            {"results":[
+            {"artistName":"Other Band","collectionName":"Discovery","artworkUrl100":"https://x.example/wrong/100x100bb.jpg"},
+            {"artistName":"Daft Punk","collectionName":"Discovery (Deluxe Edition)","artworkUrl100":"https://x.example/right/100x100bb.jpg"}]}
+            """
+        XCTAssertEqual(
+            AppleMusicArtwork.artworkURL(fromSearch: Data(json.utf8), artist: "Daft Punk", album: "Discovery")?.absoluteString,
+            "https://x.example/right/1000x1000bb.jpg")
+        XCTAssertNil(AppleMusicArtwork.artworkURL(fromSearch: Data(json.utf8), artist: "Daft Punk", album: "Homework"))
+        let various = """
+            {"results":[{"artistName":"Various Artists","collectionName":"Now 50","artworkUrl100":"https://x.example/v/100x100bb.jpg"}]}
+            """
+        XCTAssertNotNil(AppleMusicArtwork.artworkURL(fromSearch: Data(various.utf8), artist: "Some Band", album: "Now 50"))
     }
 
     func testSearchResultParsingSwapsTheSize() {

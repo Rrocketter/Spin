@@ -1,7 +1,8 @@
 // Puts a window on a private WindowServer space that is
 // drawn above the lock screen (spec §9.7). The space level is 400 (notification centre at
 // screen lock) unless the hidden `debug.lockSpaceLevel` default says otherwise.
-// Adapted from SkyLightWindow by Lakr Aream, MIT License.
+// Adapted from SkyLightWindow (https://github.com/Lakr233/SkyLightWindow), MIT License.
+// Copyright (c) 2025 Lakr Aream. The full notice is in THIRD_PARTY_NOTICES.md.
 // Private API: it may break on a future macOS. When a symbol is missing, `shared`
 // is nil and the lock screen overlay stays off.
 import AppKit

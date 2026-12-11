@@ -91,7 +91,7 @@ whole target is the platter spin, so "not spinning and settled" means nothing mo
 
 ## 4. Work, biggest win first
 
-Every step names its owner by the packages of §14. Core changes are made by the core maintainers.
+Every step names the source directories it touches (spec §14).
 Each step is one commit, with `swift build` and `swift test` green.
 
 ### Step 0. Baseline and leak reproduction (prerequisite)

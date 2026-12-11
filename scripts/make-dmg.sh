@@ -32,6 +32,8 @@ if [ -d "$ROOT/$STAGE" ]; then
 fi
 mkdir -p "$STAGE"
 ditto "$APP" "$STAGE/Spin.app"
+cp LICENSE "$STAGE/LICENSE.txt"
+cp THIRD_PARTY_NOTICES.md "$STAGE/THIRD_PARTY_NOTICES.md"
 ln -s /Applications "$STAGE/Applications"
 
 echo "==> Creating $DMG"

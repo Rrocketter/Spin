@@ -27,7 +27,7 @@ Constraints that apply to every package:
 ## 2. Features and acceptance criteria
 
 Each row names the package that owns the feature and the Core interface it goes
-through. Packages are defined in §14.
+through. The source layout is in §14.
 
 | # | Feature | Owner | Core interface | Accepted when |
 |---|---------|-------|----------------|---------------|
@@ -53,8 +53,8 @@ through. Packages are defined in §14.
 ### 3.1 One module, seven owners
 
 Everything is one SwiftPM executable target, `Spin`. Code is split by directory, and
-each directory has exactly one owner (§14). Shared types live in `Sources/Spin/Core`
-and in `Sources/Spin/main.swift`, which only the core maintainers edit.
+each directory has one purpose (§14). Shared types live in `Sources/Spin/Core`
+and in `Sources/Spin/main.swift`.
 
 ```
 Spotify.app ──AppleScript──▶ PlaybackCoordinator ──▶ NowPlayingStore ◀── overlay, menu
@@ -207,9 +207,9 @@ rule in §8.1 that all motion uses `SCNAction`.
 
 ### 4.6 Tests
 
-`Tests/SpinTests/CoreTests.swift` covers the Core rules. A package may add test files
-under its own test folder (§14). Tests are optional for packages; `swift build` and
-`swift test` passing is not. Debug builds generate procedural textures slowly, so
+`Tests/SpinTests/CoreTests.swift` covers the Core rules. Test files go under
+`Tests/SpinTests`, one folder per source directory. `swift build` and
+`swift test` must pass. Debug builds generate procedural textures slowly, so
 judge scene build times and frame rates with `-c release`.
 
 ## 5. Spotify and Apple Music integration
@@ -1055,41 +1055,24 @@ at launch. Views bind to it as an environment object.
 
 Launch at login is read from the system, not stored.
 
-## 14. Packages and file ownership
+## 14. Source layout
 
-Ownership is by path. A package edits only its own paths, adds new files only inside
-them, never edits Core, and never changes a stub's type names or signatures. If a
-build fails in someone else's file, report it instead of fixing it. A change that
-seems to be needed in Core is written up in the package's final report, not made.
+Everything compiles into one module. File names must be unique across the whole target
+(SwiftPM refuses two files with the same base name, even in different folders), so each
+file starts with its directory's prefix, for example `ListeningRoomMaterials.swift`.
+Top-level names carry the same prefix or are nested inside one of the directory's types.
+Extensions on system or Core types are `private` or `fileprivate`.
 
-All packages compile into one module, so three naming rules prevent collisions when
-the work is merged:
-
-1. **File names are unique across the whole target.** SwiftPM refuses two files with
-   the same base name even in different folders (checked: "multiple producers"). Every
-   new file starts with its package's prefix from the table below, for example
-   `ListeningRoomMaterials.swift`, never `Materials.swift`.
-2. **Top-level names carry the same prefix** or are nested inside one of the package's
-   own types. No bare `Palette`, `Constants`, `deg(_:)` at file scope.
-3. **Extensions on system or Core types are `private` or `fileprivate`.** Two packages
-   adding `extension SCNNode { func addChild... }` would collide otherwise. Test
-   classes follow rule 2 as well.
-
-Other packages' files are stubs until the merge. Rely on their signatures and on what
-this document says they will do, not on what the stub happens to do today.
-
-| Package | Prefix | Owns | Implements | Read |
-|---------|--------|------|------------|------|
-| playback | `Playback`, `Spotify`, `Standalone`, `Artwork` | `Sources/Spin/Playback/**`, `Tests/SpinTests/Playback/**` | `PlaybackCoordinator` (Spotify bridge, standalone player, artwork loader, recents) | §3, §5, §6, §7.1 |
-| turntable | `Turntable` | `Sources/Spin/Turntable/**`, `Tests/SpinTests/Turntable/**` | `TurntableRig`, `TurntableScene` | §3, §4.5, §8.1, §8.2, §8.3 |
-| listening-room | `ListeningRoom` | `Sources/Spin/Scenes/ListeningRoom/**`, `Tests/SpinTests/ListeningRoom/**` | `ListeningRoomScene` | §3, §4.5, §8.1, §8.2 (layout only), §8.4 |
-| after-hours | `AfterHours` | `Sources/Spin/Scenes/AfterHours/**`, `Tests/SpinTests/AfterHours/**` | `AfterHoursScene` | §3, §4.5, §8.1, §8.2 (layout only), §8.5 |
-| overlay | `Overlay`, `NowPlaying` | `Sources/Spin/Overlay/**`, `Tests/SpinTests/Overlay/**` | `NowPlayingOverlay` | §3, §9.2, §9.4, §11, §12 |
-| app-shell | `Spin`, `App` | `Sources/Spin/App/**`, `Tests/SpinTests/App/**` | `SpinApp`, window, scene host, menu, launch at login | §3, §9, §10, §11, §13 |
-| bundle-art | `BuiltIn` | `scripts/**`, `Sources/Spin/Artwork/**`, `Tests/SpinTests/Artwork/**`, `README.md` | `scripts/bundle.sh`, `scripts/make-icon.swift`, `BuiltInArtwork` | §4.3, §4.4, §7.2 |
-
-Core: `Package.swift`, `.gitignore`, `docs/spec.md`,
-`Sources/Spin/main.swift`, `Sources/Spin/Core/**`, `Tests/SpinTests/CoreTests.swift`.
+| Directory | Prefix | Purpose | Spec sections |
+|-----------|--------|---------|---------------|
+| `Sources/Spin/Playback` | `Playback`, `Spotify`, `Standalone`, `Artwork` | Spotify and Apple Music bridges, standalone player, artwork loader, recents | §3, §5, §6, §7.1 |
+| `Sources/Spin/Turntable` | `Turntable` | `TurntableRig`, `TurntableScene` | §3, §4.5, §8.1, §8.2, §8.3 |
+| `Sources/Spin/Scenes/ListeningRoom` | `ListeningRoom` | `ListeningRoomScene` | §3, §4.5, §8.1, §8.2, §8.4 |
+| `Sources/Spin/Scenes/AfterHours` | `AfterHours` | `AfterHoursScene` | §3, §4.5, §8.1, §8.2, §8.5 |
+| `Sources/Spin/Overlay` | `Overlay`, `NowPlaying` | `NowPlayingOverlay` | §3, §9.2, §9.4, §11, §12 |
+| `Sources/Spin/App` | `Spin`, `App` | App, window, scene host, menu, launch at login | §3, §9, §10, §11, §13 |
+| `Sources/Spin/Artwork`, `scripts` | `BuiltIn` | Built-in covers, `scripts/bundle.sh`, `scripts/make-icon.swift` | §4.3, §4.4, §7.2 |
+| `Sources/Spin/Core`, `Sources/Spin/main.swift` | none | Shared types and the entry point | §3 |
 
 ## 15. Decisions and known limits
 
@@ -1117,7 +1100,7 @@ Core: `Package.swift`, `.gitignore`, `docs/spec.md`,
 
 ## 16. Manual test plan
 
-Run after all packages are merged, from `build/Spin.app`.
+Run from `build/Spin.app`.
 
 1. Launch with Spotify closed. A built-in record spins, the overlay shows its title
    and a moving bar, the stack shows three covers, and Spotify does not open.
