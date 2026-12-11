@@ -17,6 +17,19 @@ final class ListeningRoomSceneTests: XCTestCase {
         XCTAssertGreaterThan(ListeningRoomLayout.consoleDepth, RigMetrics.minimumSurface.height)
     }
 
+    func testRoomImagesAreSharedAcrossBuilds() {
+        _ = ListeningRoomScene()
+        _ = AfterHoursScene()
+        let count = TextureCache.count
+        let plaster = ListeningRoomMaterials.shared.plaster.albedo
+        _ = ListeningRoomScene()
+        _ = AfterHoursScene()
+        XCTAssertEqual(TextureCache.count, count)
+        XCTAssertTrue(ListeningRoomMaterials.shared.plaster.albedo === plaster)
+        XCTAssertTrue(
+            TextureCache.image("ah.city") { XCTFail("rebuilt"); return plaster } === AfterHoursMaterials.city())
+    }
+
     func testSceneShape() {
         let room = ListeningRoomScene()
         XCTAssertEqual(room.kind, .listeningRoom)

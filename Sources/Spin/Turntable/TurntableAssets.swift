@@ -237,6 +237,30 @@ enum TurntableAssets {
 
     private static let labelSize = 512
 
+    private static let labelLock = NSLock()
+    private static var labelCache: [(id: String, image: CGImage)] = []
+    private static let labelCacheLimit = 8
+
+    /// `labelImage` kept for the last few covers, so a repeated cover (or a new rig
+    /// for the same cover) draws nothing. Safe from two threads.
+    static func cachedLabelImage(id: String?, cover: CGImage?) -> CGImage {
+        guard let id, let cover else { return TextureCache.image("turntable.label.plain") { labelImage(cover: nil) } }
+        labelLock.lock()
+        if let index = labelCache.firstIndex(where: { $0.id == id }) {
+            let hit = labelCache.remove(at: index)
+            labelCache.append(hit)
+            labelLock.unlock()
+            return hit.image
+        }
+        labelLock.unlock()
+        let made = labelImage(cover: cover)
+        labelLock.lock()
+        defer { labelLock.unlock() }
+        labelCache.append((id, made))
+        if labelCache.count > labelCacheLimit { labelCache.removeFirst(labelCache.count - labelCacheLimit) }
+        return made
+    }
+
     /// The label picture: the cover cropped to a circle, or a plain printed design.
     static func labelImage(cover: CGImage?) -> CGImage {
         let size = labelSize

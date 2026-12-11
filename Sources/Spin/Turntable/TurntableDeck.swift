@@ -94,7 +94,7 @@ struct TurntableDeck {
         streakNode.castsShadow = false
         streakNode.renderingOrder = 10
 
-        let labelMaterial = PBR.material("turntable.label", albedo: A.labelImage(cover: nil), roughness: 0.72)
+        let labelMaterial = PBR.material("turntable.label", albedo: A.cachedLabelImage(id: nil, cover: nil), roughness: 0.72)
         let label = SCNCylinder(radius: RigMetrics.labelRadius, height: 0.0007)
         label.radialSegmentCount = 72
         label.materials = [A.paperEdge, labelMaterial, A.paperEdge]

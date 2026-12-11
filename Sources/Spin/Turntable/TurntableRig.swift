@@ -58,7 +58,7 @@ final class TurntableRig {
         hasShownArtwork = true
         shownArtworkID = id
         sleeve.frontMaterial.diffuse.contents = cover?.image ?? TurntableAssets.plainSleeve
-        deck.labelMaterial.diffuse.contents = TurntableAssets.labelImage(cover: cover?.image)
+        deck.labelMaterial.diffuse.contents = TurntableAssets.cachedLabelImage(id: id, cover: cover?.image)
     }
 
     private func updateRecents(_ recents: [Cover]) {

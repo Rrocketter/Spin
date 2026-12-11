@@ -57,20 +57,24 @@ enum AfterHoursFurniture {
 
     private static func reededMaterial() -> SCNMaterial {
         let size = AfterHoursMaterials.size
-        let grain = Field.wood(size: size, bands: 5, seed: 41)
-        var ridge = Field(width: size, height: size)
-        let count: Float = 12
-        for y in 0..<size {
-            for x in 0..<size {
-                let phase = Float(x) / Float(size) * count
-                let wave = 0.5 + 0.5 * cosf(phase * 2 * .pi)
-                ridge.values[y * size + x] = wave
+        let maps: [CGImage] = TextureCache.value("ah.reeds") {
+            let grain = Field.wood(size: size, bands: 5, seed: 41)
+            var ridge = Field(width: size, height: size)
+            let count: Float = 12
+            for y in 0..<size {
+                for x in 0..<size {
+                    let phase = Float(x) / Float(size) * count
+                    let wave = 0.5 + 0.5 * cosf(phase * 2 * .pi)
+                    ridge.values[y * size + x] = wave
+                }
             }
+            let shade = grain.combined(with: ridge) { 0.55 * $0 * 0.6 + 0.45 * $1 * 0.7 + 0.12 }
+            let albedo = TextureKit.colorRamp(shade, stops: [(0, rgb(0.018, 0.010, 0.006)), (1, rgb(0.15, 0.075, 0.035))])
+            let rough = TextureKit.grayscale(ridge.map { 1 - $0 * 0.5 }, low: 0.22, high: 0.5)
+            let normal = TextureKit.normalMap(ridge, strength: 4.0)
+            return [albedo, rough, normal]
         }
-        let shade = grain.combined(with: ridge) { 0.55 * $0 * 0.6 + 0.45 * $1 * 0.7 + 0.12 }
-        let albedo = TextureKit.colorRamp(shade, stops: [(0, rgb(0.018, 0.010, 0.006)), (1, rgb(0.15, 0.075, 0.035))])
-        let rough = TextureKit.grayscale(ridge.map { 1 - $0 * 0.5 }, low: 0.22, high: 0.5)
-        let normal = TextureKit.normalMap(ridge, strength: 4.0)
+        let (albedo, rough, normal) = (maps[0], maps[1], maps[2])
         return PBR.material("ah.reeds", albedo: albedo, roughness: rough, normal: normal, normalIntensity: 1.0)
     }
 

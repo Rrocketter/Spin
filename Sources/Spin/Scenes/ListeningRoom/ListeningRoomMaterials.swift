@@ -10,6 +10,9 @@ final class ListeningRoomMaterials {
         let normal: CGImage
     }
 
+    /// One set per process: scene builds share the images (spec §8.1).
+    static let shared = ListeningRoomMaterials()
+
     let plaster: Maps
     let teak: Maps
     let oak: Maps
@@ -21,7 +24,7 @@ final class ListeningRoomMaterials {
     let spines: CGImage
     let prints: [CGImage]
 
-    init() {
+    private init() {
         plaster = ListeningRoomMaterials.makePlaster()
         teak = ListeningRoomMaterials.makeWood(
             seed: 11, bands: 6,

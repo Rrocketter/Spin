@@ -129,6 +129,40 @@ struct EnvironmentLight {
     var color: NSColor
 }
 
+/// Process-wide store for generated images. A scene build must not create new
+/// images: it takes them from here (spec §8.1). Safe from two threads.
+enum TextureCache {
+    private static let lock = NSLock()
+    private static var store: [String: Any] = [:]
+
+    static var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return store.count
+    }
+
+    /// The cached value for `key`, made by `make` the first time. `make` runs
+    /// outside the lock; if two threads race, the first stored value wins.
+    static func value<T>(_ key: String, _ make: () -> T) -> T {
+        lock.lock()
+        if let hit = store[key] as? T {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+        let made = make()
+        lock.lock()
+        defer { lock.unlock() }
+        if let hit = store[key] as? T { return hit }
+        store[key] = made
+        return made
+    }
+
+    static func image(_ key: String, _ make: () -> CGImage) -> CGImage {
+        value(key, make)
+    }
+}
+
 enum TextureKit {
     static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 

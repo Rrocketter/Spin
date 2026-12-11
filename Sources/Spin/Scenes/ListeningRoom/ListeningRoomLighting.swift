@@ -6,24 +6,27 @@ enum ListeningRoomLighting {
     /// Direction the sunlight travels (from behind and left of the window toward the room).
     static let sunDirection = SIMD3<Double>(0.60, -0.55, 0.58)
 
+    /// Built once per process and shared by every scene build.
+    static let environment: CGImage = TextureKit.environment(
+        width: 1024,
+        zenith: NSColor(srgbRed: 0.80, green: 0.80, blue: 0.80, alpha: 1),
+        horizon: NSColor(srgbRed: 0.78, green: 0.72, blue: 0.64, alpha: 1),
+        ground: NSColor(srgbRed: 0.46, green: 0.34, blue: 0.23, alpha: 1),
+        lights: [
+            EnvironmentLight(
+                azimuth: -100, elevation: 28, width: 46, height: 50,
+                color: NSColor(srgbRed: 1.0, green: 0.99, blue: 0.96, alpha: 1)),
+            EnvironmentLight(
+                azimuth: -38, elevation: 38, width: 80, height: 40,
+                color: NSColor(srgbRed: 0.92, green: 0.94, blue: 0.98, alpha: 1)),
+            EnvironmentLight(
+                azimuth: 30, elevation: -12, width: 140, height: 30,
+                color: NSColor(srgbRed: 0.80, green: 0.62, blue: 0.42, alpha: 1)),
+        ])
+
     static func install(in scene: SCNScene) {
         // Environment: warm interior sky, a bright card where the window is, a softer card for unseen windows.
-        scene.lightingEnvironment.contents = TextureKit.environment(
-            width: 1024,
-            zenith: NSColor(srgbRed: 0.80, green: 0.80, blue: 0.80, alpha: 1),
-            horizon: NSColor(srgbRed: 0.78, green: 0.72, blue: 0.64, alpha: 1),
-            ground: NSColor(srgbRed: 0.46, green: 0.34, blue: 0.23, alpha: 1),
-            lights: [
-                EnvironmentLight(
-                    azimuth: -100, elevation: 28, width: 46, height: 50,
-                    color: NSColor(srgbRed: 1.0, green: 0.99, blue: 0.96, alpha: 1)),
-                EnvironmentLight(
-                    azimuth: -38, elevation: 38, width: 80, height: 40,
-                    color: NSColor(srgbRed: 0.92, green: 0.94, blue: 0.98, alpha: 1)),
-                EnvironmentLight(
-                    azimuth: 30, elevation: -12, width: 140, height: 30,
-                    color: NSColor(srgbRed: 0.80, green: 0.62, blue: 0.42, alpha: 1)),
-            ])
+        scene.lightingEnvironment.contents = environment
         scene.lightingEnvironment.intensity = 1.5
         scene.background.contents = NSColor(srgbRed: 0.78, green: 0.72, blue: 0.64, alpha: 1)
 

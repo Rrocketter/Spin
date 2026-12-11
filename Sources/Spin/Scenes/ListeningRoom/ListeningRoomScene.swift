@@ -12,7 +12,7 @@ final class ListeningRoomScene: SpinScene {
 
     init() {
         cameraRig = ListeningRoomCameraRig(framing: .mid)
-        let materials = ListeningRoomMaterials()
+        let materials = ListeningRoomMaterials.shared
         let root = scene.rootNode
 
         root.addChildNode(ListeningRoomFurniture.buildWall(materials))
